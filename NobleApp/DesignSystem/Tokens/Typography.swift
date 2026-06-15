@@ -13,9 +13,9 @@ enum InterWeight {
     var fontWeight: Font.Weight {
         switch self {
         case .regular: .regular
-        case .medium:  .medium
-        case .bold:    .bold
-        case .black:   .black
+        case .medium: .medium
+        case .bold: .bold
+        case .black: .black
         }
     }
 }

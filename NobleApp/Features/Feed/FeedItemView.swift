@@ -13,10 +13,10 @@ struct FeedItemView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
-            header
-            cardThumbnail
-            engagementRow
-            inlineComment
+            self.header
+            self.cardThumbnail
+            self.engagementRow
+            self.inlineComment
         }
     }
 
@@ -24,24 +24,24 @@ struct FeedItemView: View {
 
     private var header: some View {
         HStack(spacing: Spacing.s) {
-            avatar
+            self.avatar
 
-            Text(post.authorHandle)
+            Text(self.post.authorHandle)
                 .font(.inter(14, weight: .black))
                 .foregroundStyle(.white)
 
             Text("·")
                 .foregroundStyle(Color.nobleMuted)
 
-            Text(post.timeAgo)
+            Text(self.post.timeAgo)
                 .font(.inter(13, weight: .regular))
                 .foregroundStyle(Color.nobleMuted)
 
             Spacer()
 
-            if post.isForSale, let price = post.listPrice {
+            if self.post.isForSale, let price = post.listPrice {
                 NoblePill(
-                    "FOR SALE · $\(formatPrice(price))",
+                    "FOR SALE · $\(self.formatPrice(price))",
                     style: .filledYellow,
                     size: 9
                 )
@@ -52,10 +52,10 @@ struct FeedItemView: View {
 
     private var avatar: some View {
         Circle()
-            .fill(Color(hex: post.authorAvatarColorHex))
+            .fill(Color(hex: self.post.authorAvatarColorHex))
             .frame(width: 32, height: 32)
             .overlay {
-                Text(handleInitials)
+                Text(self.handleInitials)
                     .font(.inter(13, weight: .black))
                     .foregroundStyle(.white)
             }
@@ -64,20 +64,20 @@ struct FeedItemView: View {
     // MARK: — Card thumbnail (SportsCardView showcase)
 
     private var cardThumbnail: some View {
-        Button(action: onTap) {
+        Button(action: self.onTap) {
             ZStack {
                 LinearGradient(
                     colors: [
-                        Color(hex: post.cardImageColorHex).opacity(0.18),
-                        Color.nobleBlack,
+                        Color(hex: self.post.cardImageColorHex).opacity(0.18),
+                        Color.nobleBlack
                     ],
                     startPoint: .top, endPoint: .bottom
                 )
 
                 RadialGradient(
                     colors: [
-                        Color(hex: post.cardImageColorHex).opacity(0.25),
-                        .clear,
+                        Color(hex: self.post.cardImageColorHex).opacity(0.25),
+                        .clear
                     ],
                     center: .center, startRadius: 50, endRadius: 280
                 )
@@ -95,17 +95,17 @@ struct FeedItemView: View {
                     }
                 }
 
-                SportsCardView(card: postCard)
+                SportsCardView(card: self.postCard)
                     .frame(maxWidth: 260)
                     .rotation3DEffect(
-                        .degrees(sin(rotationPhase) * 6),
+                        .degrees(sin(self.rotationPhase) * 6),
                         axis: (x: 0.2, y: 1, z: 0),
                         perspective: 0.8
                     )
                     .padding(.vertical, Spacing.l)
                     .onAppear {
                         withAnimation(.linear(duration: 8).repeatForever(autoreverses: false)) {
-                            rotationPhase = .pi * 2
+                            self.rotationPhase = .pi * 2
                         }
                     }
             }
@@ -118,7 +118,7 @@ struct FeedItemView: View {
     }
 
     private var postCard: CardMock {
-        MockDataProvider.cards.first { $0.id == post.cardID } ?? MockDataProvider.cards[0]
+        MockDataProvider.cards.first { $0.id == self.post.cardID } ?? MockDataProvider.cards[0]
     }
 
     // MARK: — Engagement
@@ -127,31 +127,31 @@ struct FeedItemView: View {
         HStack(spacing: Spacing.l) {
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                isLiked.toggle()
+                self.isLiked.toggle()
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: isLiked ? "flame.fill" : "flame")
+                    Image(systemName: self.isLiked ? "flame.fill" : "flame")
                         .font(.system(size: 22, weight: .black))
-                        .foregroundStyle(isLiked ? Color.nobleOrange : .white)
-                        .engagementBurst(.toggle, trigger: isLiked)
-                    Text("\(post.likes + (isLiked ? 1 : 0))")
+                        .foregroundStyle(self.isLiked ? Color.nobleOrange : .white)
+                        .engagementBurst(.toggle, trigger: self.isLiked)
+                    Text("\(self.post.likes + (self.isLiked ? 1 : 0))")
                         .font(.inter(13, weight: .bold))
                         .foregroundStyle(.white)
-                        .contentTransition(.numericText(value: Double(post.likes + (isLiked ? 1 : 0))))
+                        .contentTransition(.numericText(value: Double(self.post.likes + (self.isLiked ? 1 : 0))))
                 }
             }
             .buttonStyle(.plain)
 
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                commentTrigger.toggle()
+                self.commentTrigger.toggle()
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "bubble.left")
                         .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(.white)
-                        .engagementBurst(.tap, trigger: commentTrigger)
-                    Text("\(post.commentCount)")
+                        .engagementBurst(.tap, trigger: self.commentTrigger)
+                    Text("\(self.post.commentCount)")
                         .font(.inter(13, weight: .bold))
                         .foregroundStyle(.white)
                 }
@@ -160,12 +160,12 @@ struct FeedItemView: View {
 
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                shareTrigger.toggle()
+                self.shareTrigger.toggle()
             } label: {
                 Image(systemName: "paperplane")
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(.white)
-                    .engagementBurst(.tap, trigger: shareTrigger)
+                    .engagementBurst(.tap, trigger: self.shareTrigger)
             }
             .buttonStyle(.plain)
 
@@ -173,12 +173,12 @@ struct FeedItemView: View {
 
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                isBookmarked.toggle()
+                self.isBookmarked.toggle()
             } label: {
-                Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                Image(systemName: self.isBookmarked ? "bookmark.fill" : "bookmark")
                     .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(isBookmarked ? Color.nobleOrange : .white)
-                    .engagementBurst(.toggle, trigger: isBookmarked)
+                    .foregroundStyle(self.isBookmarked ? Color.nobleOrange : .white)
+                    .engagementBurst(.toggle, trigger: self.isBookmarked)
             }
             .buttonStyle(.plain)
         }
@@ -199,7 +199,7 @@ struct FeedItemView: View {
     // MARK: — Helpers
 
     private var handleInitials: String {
-        let stripped = post.authorHandle.replacingOccurrences(of: "@", with: "")
+        let stripped = self.post.authorHandle.replacingOccurrences(of: "@", with: "")
         return String(stripped.prefix(2).uppercased())
     }
 

@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<style>
+  html, body { margin: 0; padding: 0; background: #0A0A0A; height: 100%; overflow: hidden; }
+  canvas { display: block; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<!-- three.js r160 UMD build inlined by Swift at load time (THREE_JS
+     placeholder below — keep it OUT of comments: Swift replaces every
+     occurrence). No CDN, no subresources, no ES-module file:// CORS issues
+     — the viewer is fully self-contained and works offline (plan D1). -->
+<script>
+{{THREE_JS}}
+</script>
+<script>
+(async function () {
+
+// === Card data injected from Swift ===
+const cardColor = parseInt('{{COLOR}}', 16);
+const playerName = '{{PLAYER}}';
+const cardNumber = '{{NUMBER}}';
+const cardImageURL = '{{IMAGE_URL}}';          // base64 data URL — front
+const cardBackImageURL = '{{BACK_IMAGE_URL}}'; // base64 data URL — back ('' if none)
+// raw | toploader | oneTouch | gradedSlab — drives the case geometry.
+const holderType = '{{HOLDER}}';
+// base | chrome | prizm | refractor | holo — surface finish preset (S4).
+const finish = '{{FINISH}}';
+// Bundled mock assets ship pre-flipped backs (scraper legacy); live
+// captures don't. See backMaterial below.
+const backPreflipped = {{BACK_PREFLIPPED}};
+// Background-free cutouts (PNG data URLs, '' if none) + estimated corner
+// radius (fraction of the card's short side). When a front cutout is present
+// the card becomes an extruded rounded rectangle with a transparent,
+// alpha-tested silhouette; otherwise the legacy opaque BoxGeometry is used.
+const frontCutoutURL = '{{FRONT_CUTOUT_URL}}';
+const backCutoutURL = '{{BACK_CUTOUT_URL}}';
+const hasCutout = frontCutoutURL.length > 0;
+const cornerRFrac = parseFloat('{{CORNER_R}}') || 0;
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(window.devicePixelRatio);
+// MeshPhysicalMaterial transmission needs sRGB output + tone mapping to look
+// like real acrylic. Without these, the clear-plastic case reads as washed-out
+// alpha rather than refractive glass.
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+// Raw cards / caseless holders are shorter than a labeled slab — pull the
+// camera in so the subject fills the viewport similarly in all modes.
+camera.position.set(0, 0, holderType === 'gradedSlab' ? 6.4 : 5.7);
+
+// === Lighting ===
+// Studio softbox simulation: an environment map provides the bulk of the
+// "natural" reflections (the soft band of light you see sweeping across
+// real acrylic), and a couple of weak directional lights add directionality
+// so chamfered edges still catch a defined highlight when rotating.
+function makeProceduralEnvMap() {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 256;
+  const ctx = c.getContext('2d');
+
+  const sky = ctx.createLinearGradient(0, 0, 0, c.height);
+  sky.addColorStop(0.00, '#070707');
+  sky.addColorStop(0.40, '#202024');
+  sky.addColorStop(0.55, '#262626');
+  sky.addColorStop(1.00, '#040404');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, c.width, c.height);
+
+  function spot(x, y, r, color) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, color);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, c.width, c.height);
+  }
+  spot(c.width * 0.28, c.height * 0.32, 70, 'rgba(255, 230, 200, 0.32)');
+  spot(c.width * 0.74, c.height * 0.38, 55, 'rgba(200, 220, 255, 0.22)');
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const envEquirect = makeProceduralEnvMap();
+const pmrem = new THREE.PMREMGenerator(renderer);
+pmrem.compileEquirectangularShader();
+const envMap = pmrem.fromEquirectangular(envEquirect).texture;
+scene.environment = envMap;
+envEquirect.dispose();
+pmrem.dispose();
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+
+const key = new THREE.DirectionalLight(0xffffff, 1.4);
+key.position.set(3, 5, 6);
+scene.add(key);
+
+const fill = new THREE.DirectionalLight(0xeef2ff, 0.6);
+fill.position.set(-4, 1, 4);
+scene.add(fill);
+
+const rim = new THREE.DirectionalLight(0xffffff, 0.5);
+rim.position.set(0, 3, -5);
+scene.add(rim);
+
+const sheen = new THREE.PointLight(0xffffff, 0.5, 12);
+sheen.position.set(0, 2, 4);
+scene.add(sheen);
+
+// === Holder configuration ===
+// Geometry is sized from the ACTUAL texture aspect (set after the front
+// texture loads) so nothing stretches: a raw card is ~0.714 (5:7), a
+// photographed slab face ~0.59, a toploader somewhere between. Heights
+// are fixed per holder; widths follow the texture.
+//   margin  = case overhang beyond the textured face (absolute units)
+//   caseD   = case thickness; cardD = card/insert stock thickness
+const HOLDERS = {
+  raw:        { hasCase: false, cardH: 3.5,  cardD: 0.022 },
+  toploader:  { hasCase: true,  cardH: 3.5,  cardD: 0.030, margin: 0.11, caseD: 0.10, cornerR: 0.04, bevel: 0.010 },
+  oneTouch:   { hasCase: true,  cardH: 3.5,  cardD: 0.040, margin: 0.15, caseD: 0.26, cornerR: 0.05, bevel: 0.022 },
+  // Slab: the photographed face INCLUDES the label window, so the textured
+  // insert fills the case interior (margin is just the case lip).
+  gradedSlab: { hasCase: true,  cardH: 4.21, cardD: 0.045, margin: 0.036, caseD: 0.20, cornerR: 0.06, bevel: 0.018 },
+};
+const holder = HOLDERS[holderType] || HOLDERS.gradedSlab;
+
+function buildRoundedRectShape(w, h, r) {
+  const s = new THREE.Shape();
+  const w2 = w / 2, h2 = h / 2;
+  s.moveTo(-w2 + r, -h2);
+  s.lineTo(w2 - r, -h2);
+  s.quadraticCurveTo(w2, -h2, w2, -h2 + r);
+  s.lineTo(w2, h2 - r);
+  s.quadraticCurveTo(w2, h2, w2 - r, h2);
+  s.lineTo(-w2 + r, h2);
+  s.quadraticCurveTo(-w2, h2, -w2, h2 - r);
+  s.lineTo(-w2, -h2 + r);
+  s.quadraticCurveTo(-w2, -h2, -w2 + r, -h2);
+  return s;
+}
+
+// Prepares an extruded card geometry for the cutout path: assigns a material
+// group per face by normal (front cap → 0, back cap → 1, side rim → 2) and
+// remaps the cap UVs from shape-space to [0,1] so the card art maps 1:1. The
+// back cap is mirrored in U so it reads correctly when the card is flipped
+// (if a device test shows a mirrored back, flip the `1 - u` below — one line,
+// mirrors the legacy backPreflipped note for BoxGeometry). ExtrudeGeometry is
+// non-indexed, so each triangle owns its 3 vertices and UVs are safe to set.
+function setupCardGeometry(geom, W, H) {
+  geom.clearGroups();
+  const pos = geom.getAttribute('position');
+  const nor = geom.getAttribute('normal');
+  const uv = geom.getAttribute('uv');
+  const triCount = pos.count / 3;
+  let curMat = -1, start = 0, count = 0;
+  for (let t = 0; t < triCount; t++) {
+    const a = t * 3;
+    const nz = (nor.getZ(a) + nor.getZ(a + 1) + nor.getZ(a + 2)) / 3;
+    let mat = 2;                 // side rim
+    if (nz > 0.5) mat = 0;       // front cap (+Z)
+    else if (nz < -0.5) mat = 1; // back cap (-Z)
+    if (mat !== 2) {
+      for (let k = 0; k < 3; k++) {
+        const vi = a + k;
+        let u = (pos.getX(vi) + W / 2) / W;
+        const v = (pos.getY(vi) + H / 2) / H;
+        if (mat === 1) u = 1 - u;
+        uv.setXY(vi, u, v);
+      }
+    }
+    if (mat !== curMat) {
+      if (curMat !== -1) geom.addGroup(start, count, curMat);
+      curMat = mat; start = a; count = 3;
+    } else {
+      count += 3;
+    }
+  }
+  if (curMat !== -1) geom.addGroup(start, count, curMat);
+  uv.needsUpdate = true;
+}
+
+// === Textures ===
+function makeProceduralCardTexture(bgHex, name, number) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 870;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#' + bgHex.toString(16).padStart(6, '0');
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 72px Helvetica, Arial Black';
+  const words = name.split(' ');
+  const baseY = c.height / 2;
+  words.forEach((word, i) => {
+    ctx.fillText(word.toUpperCase(), c.width / 2, baseY + (i - (words.length - 1) / 2) * 80);
+  });
+  return new THREE.CanvasTexture(c);
+}
+
+function makeProceduralBackTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 870;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createLinearGradient(0, 0, 0, c.height);
+  grad.addColorStop(0, '#3a3a3a'); grad.addColorStop(0.5, '#2a2a2a'); grad.addColorStop(1, '#3a3a3a');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = 'rgba(255, 79, 31, 0.22)';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = '900 96px Helvetica, Arial Black';
+  ctx.fillText('NOBLE', c.width / 2, c.height / 2);
+  return new THREE.CanvasTexture(c);
+}
+
+function loadRealCardTexture(url) {
+  return new Promise((resolve, reject) => {
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      url,
+      (texture) => {
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.anisotropy = 16;
+        resolve(texture);
+      },
+      undefined,
+      reject
+    );
+  });
+}
+
+let frontTexture;
+const frontURL = hasCutout ? frontCutoutURL : cardImageURL;
+try {
+  if (frontURL && frontURL.length > 0) {
+    frontTexture = await loadRealCardTexture(frontURL);
+  } else {
+    frontTexture = makeProceduralCardTexture(cardColor, playerName, cardNumber);
+    frontTexture.colorSpace = THREE.SRGBColorSpace;
+  }
+} catch (e) {
+  console.warn('Front image failed to load, using procedural:', e);
+  frontTexture = makeProceduralCardTexture(cardColor, playerName, cardNumber);
+  frontTexture.colorSpace = THREE.SRGBColorSpace;
+}
+
+// Use the back cutout only when present; otherwise the opaque rectified back
+// (or procedural). `backHasCutout` gates alpha-testing the back face.
+const backHasCutout = hasCutout && backCutoutURL.length > 0;
+const backURL = backHasCutout ? backCutoutURL : cardBackImageURL;
+let backTexture;
+try {
+  if (backURL && backURL.length > 0) {
+    backTexture = await loadRealCardTexture(backURL);
+  } else {
+    backTexture = makeProceduralBackTexture();
+    backTexture.colorSpace = THREE.SRGBColorSpace;
+  }
+} catch (e) {
+  console.warn('Back image failed to load, using procedural:', e);
+  backTexture = makeProceduralBackTexture();
+  backTexture.colorSpace = THREE.SRGBColorSpace;
+}
+
+// BoxGeometry's -Z face displays its texture as-is when the box is spun
+// around to face the viewer. Legacy bundled assets were pre-flipped
+// horizontally (old renderer), so they need a mirror to read correctly;
+// live captures are straight photos and need none. If a device test shows
+// mirrored back text on captures, flip the boolean handed in by Swift —
+// single-line fix.
+if (backPreflipped) {
+  backTexture.wrapS = THREE.RepeatWrapping;
+  backTexture.repeat.x = -1;
+  backTexture.offset.x = 1;
+}
+
+// === Materials ===
+// The card face material = cardstock base modulated by the FINISH preset
+// (S4 foil v1). Finishes use three r160's physically-based iridescence —
+// the thin-film rainbow you see sweep across Prizm/refractor/holo stock
+// as the card tilts (gyro/drag drives it through the env reflections).
+const FINISHES = {
+  base:      { roughness: 0.60, clearcoat: 0.0,  envMapIntensity: 0.35, iridescence: 0.0 },
+  chrome:    { roughness: 0.28, clearcoat: 0.8,  envMapIntensity: 0.95, iridescence: 0.0 },
+  prizm:     { roughness: 0.26, clearcoat: 0.85, envMapIntensity: 1.0,  iridescence: 0.35 },
+  refractor: { roughness: 0.20, clearcoat: 1.0,  envMapIntensity: 1.1,  iridescence: 0.6 },
+  holo:      { roughness: 0.18, clearcoat: 1.0,  envMapIntensity: 1.3,  iridescence: 1.0 },
+};
+const finishCfg = FINISHES[finish] || FINISHES.base;
+
+// Raw cards carry their own gloss (no case to supply it); cased cards
+// stay closer to matte underneath the acrylic, but the finish still
+// drives the foil shimmer.
+const frontMaterial = new THREE.MeshPhysicalMaterial({
+  map: frontTexture,
+  metalness: 0.0,
+  roughness: holder.hasCase ? Math.min(0.6, finishCfg.roughness + 0.1) : finishCfg.roughness,
+  clearcoat: holder.hasCase ? finishCfg.clearcoat * 0.5 : Math.max(0.5, finishCfg.clearcoat),
+  clearcoatRoughness: 0.25,
+  envMapIntensity: holder.hasCase ? finishCfg.envMapIntensity * 0.8 : finishCfg.envMapIntensity,
+  iridescence: finishCfg.iridescence,
+  iridescenceIOR: 1.8,
+  iridescenceThicknessRange: [120, 480],
+});
+
+const backMaterial = new THREE.MeshPhysicalMaterial({
+  map: backTexture,
+  metalness: 0.0,
+  roughness: 0.55,
+  clearcoat: holder.hasCase ? 0.9 : 0.5,
+  clearcoatRoughness: 0.16,
+  reflectivity: 0.35,
+  envMapIntensity: 0.7,
+  side: THREE.DoubleSide,
+});
+
+// Cutout textures carry a transparent background + rounded corners. Use
+// alphaTest WITHOUT transparent=true: an alpha-tested material is treated as
+// OPAQUE, so it (a) stays crisp with no z-sort halos while the card spins and
+// (b) is included in the transmission render target — without this the
+// transmissive acrylic case "sees" nothing behind a transparent card and
+// renders empty/white (the toploader-white bug).
+if (hasCutout) {
+  frontMaterial.transparent = false;
+  frontMaterial.alphaTest = 0.5;
+}
+if (backHasCutout) {
+  backMaterial.transparent = false;
+  backMaterial.alphaTest = 0.5;
+}
+
+// Cream-paper edges so the card reads as real stock from the side.
+const cardEdgeMaterial = new THREE.MeshStandardMaterial({
+  color: 0xe6dccc,
+  metalness: 0.0,
+  roughness: 0.95,
+  envMapIntensity: 0.25,
+});
+
+// === Case (when the holder has one) ===
+// Procedural normal map: matte plastic micro-texture + horizontal mold seam
+// where the two injection-molded halves meet.
+function makeSlabSideNormalMap() {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 256;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(c.width, c.height);
+  const data = img.data;
+
+  const seamY = c.height / 2;
+  for (let y = 0; y < c.height; y++) {
+    for (let x = 0; x < c.width; x++) {
+      const idx = (y * c.width + x) * 4;
+      let nr = 128, ng = 128, nb = 255;
+
+      const noise = (Math.random() - 0.5) * 14;
+      nr += noise;
+      ng += noise * 0.7;
+
+      const seamDist = Math.abs(y - seamY);
+      if (seamDist < 1.2) {
+        ng = y < seamY ? 92 : 164;
+        nb = 235;
+      } else if (seamDist < 5) {
+        const falloff = (5 - seamDist) / 5;
+        ng += (y < seamY ? -22 : 22) * falloff;
+      }
+
+      data[idx]     = Math.max(0, Math.min(255, nr));
+      data[idx + 1] = Math.max(0, Math.min(255, ng));
+      data[idx + 2] = Math.max(0, Math.min(255, nb));
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(6, 1);
+  tex.anisotropy = 8;
+  return tex;
+}
+
+const cardGroup = new THREE.Group();
+
+// Size geometry from the loaded front texture's true aspect (clamped to
+// sane card-like proportions in case a fallback/procedural texture is in
+// play, where 512/870 ≈ 0.589 keeps the legacy slab look).
+const texImage = frontTexture.image;
+const rawAspect = texImage && texImage.width && texImage.height
+  ? texImage.width / texImage.height
+  : 0.589;
+const texAspect = Math.max(0.5, Math.min(0.9, rawAspect));
+
+const cardH = holder.cardH;
+const cardW = cardH * texAspect;
+const caseW = holder.hasCase ? cardW + holder.margin * 2 : 0;
+const caseH = holder.hasCase ? cardH + holder.margin * 2 : 0;
+
+if (holder.hasCase) {
+  const slabShape = buildRoundedRectShape(caseW, caseH, holder.cornerR);
+  const slabGeometry = new THREE.ExtrudeGeometry(slabShape, {
+    depth: holder.caseD,
+    bevelEnabled: true,
+    bevelThickness: holder.bevel,
+    bevelSize: holder.bevel,
+    bevelSegments: 4,
+    curveSegments: 16,
+  });
+  slabGeometry.translate(0, 0, -holder.caseD / 2);
+
+  // Clear acrylic — true refractive transparency (transmission + IOR 1.49),
+  // not alpha blending. Toploaders are thinner/softer PET: slightly more
+  // roughness, less clearcoat.
+  const isToploader = holderType === 'toploader';
+  const frameMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    metalness: 0.0,
+    roughness: isToploader ? 0.12 : 0.05,
+    transmission: 0.95,
+    thickness: Math.min(0.18, holder.caseD * 0.9),
+    ior: isToploader ? 1.40 : 1.49,
+    attenuationColor: 0xffffff,
+    attenuationDistance: 8.0,
+    clearcoat: isToploader ? 0.35 : 0.6,
+    clearcoatRoughness: 0.22,
+    envMapIntensity: 0.55,
+    normalMap: makeSlabSideNormalMap(),
+    normalScale: new THREE.Vector2(0.25, 0.25),
+    side: THREE.DoubleSide,
+  });
+
+  const slabFrame = new THREE.Mesh(slabGeometry, frameMaterial);
+  slabFrame.renderOrder = 1;
+  cardGroup.add(slabFrame);
+}
+
+// === Card mesh — real 3D thickness inside (or as) the object ===
+let cardMesh;
+if (hasCutout) {
+  // Rounded-rect slab whose silhouette matches the scanned card. The cutout
+  // alpha removes the background and the extruded shape gives true rounded
+  // corners + a cream-paper rim (material groups: front=0, back=1, rim=2).
+  const cardR = Math.max(0.0001, Math.min(cardW, cardH) * cornerRFrac);
+  const cardShape = buildRoundedRectShape(cardW, cardH, cardR);
+  const cardGeom = new THREE.ExtrudeGeometry(cardShape, {
+    depth: holder.cardD,
+    bevelEnabled: false,
+    curveSegments: 24,
+  });
+  cardGeom.translate(0, 0, -holder.cardD / 2);
+  setupCardGeometry(cardGeom, cardW, cardH);
+  cardMesh = new THREE.Mesh(cardGeom, [frontMaterial, backMaterial, cardEdgeMaterial]);
+} else {
+  const cardGeom = new THREE.BoxGeometry(cardW, cardH, holder.cardD);
+  // Material slot order on BoxGeometry: [+X, -X, +Y, -Y, +Z (front), -Z (back)]
+  cardMesh = new THREE.Mesh(cardGeom, [
+    cardEdgeMaterial,
+    cardEdgeMaterial,
+    cardEdgeMaterial,
+    cardEdgeMaterial,
+    frontMaterial,
+    backMaterial,
+  ]);
+}
+cardMesh.renderOrder = 0;
+cardGroup.add(cardMesh);
+
+scene.add(cardGroup);
+
+// === Interaction ===
+let isDragging = false;
+let lastX = 0, lastY = 0;
+let pointerDownX = 0, pointerDownY = 0;
+let targetRotY = 0, targetRotX = 0;
+let autoRotate = true;
+let lastTapTime = 0;
+const TAP_MOVE_THRESHOLD = 8;
+
+function pointerDown(e) {
+  isDragging = true;
+  autoRotate = false;
+  const x = e.clientX || (e.touches && e.touches[0].clientX) || 0;
+  const y = e.clientY || (e.touches && e.touches[0].clientY) || 0;
+  lastX = x; lastY = y;
+  pointerDownX = x; pointerDownY = y;
+  e.preventDefault();
+}
+function pointerMove(e) {
+  if (!isDragging) return;
+  const x = e.clientX || (e.touches && e.touches[0].clientX) || 0;
+  const y = e.clientY || (e.touches && e.touches[0].clientY) || 0;
+  targetRotY += (x - lastX) * 0.01;
+  targetRotX += (y - lastY) * 0.01;
+  targetRotX = Math.max(-Math.PI / 3, Math.min(Math.PI / 3, targetRotX));
+  lastX = x; lastY = y;
+  e.preventDefault();
+}
+function pointerUp(e) {
+  if (!isDragging) return;
+  isDragging = false;
+  const x = e.clientX || (e.changedTouches && e.changedTouches[0].clientX) || lastX;
+  const y = e.clientY || (e.changedTouches && e.changedTouches[0].clientY) || lastY;
+  const moved = Math.hypot(x - pointerDownX, y - pointerDownY);
+
+  if (moved < TAP_MOVE_THRESHOLD) {
+    const now = Date.now();
+    if (now - lastTapTime < 280) {
+      targetRotY += Math.PI;  // double-tap: flip 180°
+      lastTapTime = 0;
+    } else {
+      lastTapTime = now;
+    }
+  } else {
+    lastTapTime = 0;
+  }
+}
+
+canvas.addEventListener('pointerdown', pointerDown);
+canvas.addEventListener('pointermove', pointerMove);
+canvas.addEventListener('pointerup', pointerUp);
+canvas.addEventListener('pointercancel', pointerUp);
+canvas.addEventListener('pointerleave', pointerUp);
+
+// Pinch zoom
+let initialPinchDist = 0;
+let initialZ = camera.position.z;
+canvas.addEventListener('touchstart', (e) => {
+  if (e.touches.length === 2) {
+    initialPinchDist = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY
+    );
+    initialZ = camera.position.z;
+  }
+}, { passive: false });
+canvas.addEventListener('touchmove', (e) => {
+  if (e.touches.length === 2 && initialPinchDist > 0) {
+    e.preventDefault();
+    const d = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY
+    );
+    camera.position.z = Math.max(3, Math.min(10, initialZ * (initialPinchDist / d)));
+  }
+}, { passive: false });
+
+// === Gyroscope tilt (driven from Swift via GyroBridge) ===
+// Small additive offsets so the card answers the device's attitude while
+// drag remains dominant. Values arrive baseline-relative and clamped.
+let gyroRotX = 0, gyroRotY = 0;
+window.nobleGyro = function (pitch, roll) {
+  autoRotate = false;
+  gyroRotX = pitch * 0.6;
+  gyroRotY = roll * 0.6;
+};
+
+// Resize
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Animate — initial showcase rotation, stops on first interaction.
+function animate() {
+  requestAnimationFrame(animate);
+  if (autoRotate) {
+    targetRotY += 0.012;
+  }
+  cardGroup.rotation.y += (targetRotY + gyroRotY - cardGroup.rotation.y) * 0.12;
+  cardGroup.rotation.x += (targetRotX + gyroRotX - cardGroup.rotation.x) * 0.12;
+  renderer.render(scene, camera);
+}
+animate();
+
+})();
+</script>
+</body>
+</html>

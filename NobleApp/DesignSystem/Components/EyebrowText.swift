@@ -12,11 +12,11 @@ struct EyebrowText: View {
     }
 
     var body: some View {
-        Text(text)
-            .font(.inter(size, weight: .bold))
+        Text(self.text)
+            .font(.inter(self.size, weight: .bold))
             .tracking(2)
             .textCase(.uppercase)
-            .foregroundStyle(color)
+            .foregroundStyle(self.color)
     }
 }
 

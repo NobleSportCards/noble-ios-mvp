@@ -2,9 +2,9 @@ import SwiftUI
 
 private enum ProfileTab: String, CaseIterable {
     case collection = "COLLECTION"
-    case forSale    = "FOR SALE"
-    case watchlist  = "WATCH LIST"
-    case shared     = "SHARED"
+    case forSale = "FOR SALE"
+    case watchlist = "WATCH LIST"
+    case shared = "SHARED"
 }
 
 private enum SportFilter: String, CaseIterable {
@@ -25,15 +25,15 @@ struct ProfileView: View {
     private let allCards = MockDataProvider.cards
 
     private var filteredCards: [CardMock] {
-        if activeFilter == .all { return allCards }
-        return allCards.filter { card in
-            switch activeFilter {
-            case .nba:     card.sport == "NBA"
-            case .nfl:     card.sport == "NFL"
-            case .mlb:     card.sport == "MLB"
-            case .nhl:     card.sport == "NHL"
+        if self.activeFilter == .all { return self.allCards }
+        return self.allCards.filter { card in
+            switch self.activeFilter {
+            case .nba: card.sport == "NBA"
+            case .nfl: card.sport == "NFL"
+            case .mlb: card.sport == "MLB"
+            case .nhl: card.sport == "NHL"
             case .pokemon: card.sport == "Pokémon"
-            case .all:     true
+            case .all: true
             }
         }
     }
@@ -41,29 +41,40 @@ struct ProfileView: View {
     private let gridColumns = [
         GridItem(.flexible(), spacing: 4),
         GridItem(.flexible(), spacing: 4),
-        GridItem(.flexible(), spacing: 4),
+        GridItem(.flexible(), spacing: 4)
     ]
+
+    @State private var selectedEntity: CardEntity?
 
     var body: some View {
         ZStack {
             Color.nobleBlack.ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 0) {
-                    coverHeader
-                    statsRow
-                    actionButtons
-                    tabsRow
-                    filterRow
-                    grid
+                    self.coverHeader
+                    self.statsRow
+                    self.actionButtons
+                    MyScansSection { entity in
+                        self.selectedEntity = entity
+                    }
+                    self.tabsRow
+                    self.filterRow
+                    self.grid
                 }
             }
             .scrollIndicators(.hidden)
         }
-        .sheet(item: $selectedCard) { card in
+        .sheet(item: self.$selectedCard) { card in
             NavigationStack { CardDetailView(card: card) }
                 .presentationBackground(Color.nobleBlack)
         }
-        .sheet(isPresented: $showPortfolio) {
+        .sheet(item: self.$selectedEntity) { entity in
+            NavigationStack {
+                CardDetailView(card: entity.makeDisplayMock(), entity: entity)
+            }
+            .presentationBackground(Color.nobleBlack)
+        }
+        .sheet(isPresented: self.$showPortfolio) {
             NavigationStack { PortfolioView() }
                 .presentationBackground(Color.nobleBlack)
         }
@@ -84,7 +95,7 @@ struct ProfileView: View {
             .clipped()
 
             HStack(alignment: .bottom, spacing: Spacing.l) {
-                avatar
+                self.avatar
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text("Marcus Reed")
@@ -127,13 +138,13 @@ struct ProfileView: View {
 
     private var statsRow: some View {
         HStack(spacing: 0) {
-            stat("8", "CARDS")
-            divider
-            stat("2.8K", "FOLLOWERS")
-            divider
-            stat("412", "FOLLOWING")
-            divider
-            stat("18.5K", "VIEWS")
+            self.stat("8", "CARDS")
+            self.divider
+            self.stat("2.8K", "FOLLOWERS")
+            self.divider
+            self.stat("412", "FOLLOWING")
+            self.divider
+            self.stat("18.5K", "VIEWS")
         }
         .padding(.horizontal, Spacing.xl)
         .padding(.vertical, Spacing.l)
@@ -160,7 +171,7 @@ struct ProfileView: View {
     private var actionButtons: some View {
         HStack(spacing: Spacing.s) {
             NobleButton("PORTFOLIO", style: .primaryOrange, fullWidth: true) {
-                showPortfolio = true
+                self.showPortfolio = true
             }
             NobleButton("SHARE", style: .secondaryOutlined, fullWidth: true) {}
         }
@@ -174,7 +185,7 @@ struct ProfileView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
                 ForEach(ProfileTab.allCases, id: \.self) { tab in
-                    tabPill(for: tab)
+                    self.tabPill(for: tab)
                 }
             }
             .padding(.horizontal, Spacing.xl)
@@ -186,14 +197,14 @@ struct ProfileView: View {
     }
 
     private func tabPill(for tab: ProfileTab) -> some View {
-        Button { activeTab = tab } label: {
+        Button { self.activeTab = tab } label: {
             VStack(spacing: 8) {
                 Text(tab.rawValue)
                     .font(.inter(13, weight: .black))
                     .tracking(1.5)
-                    .foregroundStyle(activeTab == tab ? .white : Color.nobleMuted)
+                    .foregroundStyle(self.activeTab == tab ? .white : Color.nobleMuted)
                 Rectangle()
-                    .fill(activeTab == tab ? Color.nobleOrange : Color.clear)
+                    .fill(self.activeTab == tab ? Color.nobleOrange : Color.clear)
                     .frame(height: 3)
             }
             .padding(.horizontal, Spacing.l)
@@ -207,7 +218,7 @@ struct ProfileView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Spacing.s) {
                 ForEach(SportFilter.allCases, id: \.self) { filter in
-                    filterPill(for: filter)
+                    self.filterPill(for: filter)
                 }
             }
             .padding(.horizontal, Spacing.xl)
@@ -216,8 +227,8 @@ struct ProfileView: View {
     }
 
     private func filterPill(for filter: SportFilter) -> some View {
-        let active = activeFilter == filter
-        return Button { activeFilter = filter } label: {
+        let active = self.activeFilter == filter
+        return Button { self.activeFilter = filter } label: {
             Text(filter.rawValue)
                 .font(.inter(11, weight: .black))
                 .tracking(1.5)
@@ -237,10 +248,10 @@ struct ProfileView: View {
     // MARK: — Grid
 
     private var grid: some View {
-        LazyVGrid(columns: gridColumns, spacing: 4) {
-            ForEach(filteredCards) { card in
+        LazyVGrid(columns: self.gridColumns, spacing: 4) {
+            ForEach(self.filteredCards) { card in
                 CardGridItem(card: card) {
-                    selectedCard = card
+                    self.selectedCard = card
                 }
             }
         }
@@ -256,9 +267,9 @@ struct CardGridItem: View {
     let onTap: () -> Void
 
     var body: some View {
-        Button(action: onTap) {
+        Button(action: self.onTap) {
             ZStack(alignment: .topTrailing) {
-                SportsCardView(card: card)
+                SportsCardView(card: self.card)
 
                 if let grade = card.grade {
                     NoblePill(grade, style: .filledOrange, size: 7)

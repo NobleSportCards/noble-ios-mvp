@@ -17,19 +17,19 @@ struct HalftonePattern: View {
 
     var body: some View {
         Canvas { context, size in
-            let cols = Int(size.width / spacing) + 2
-            let rows = Int(size.height / spacing) + 2
-            for r in 0..<rows {
-                for c in 0..<cols {
-                    let x = CGFloat(c) * spacing
-                    let y = CGFloat(r) * spacing
+            let cols = Int(size.width / self.spacing) + 2
+            let rows = Int(size.height / self.spacing) + 2
+            for r in 0 ..< rows {
+                for c in 0 ..< cols {
+                    let x = CGFloat(c) * self.spacing
+                    let y = CGFloat(r) * self.spacing
                     let dotRect = CGRect(
-                        x: x - dotSize / 2,
-                        y: y - dotSize / 2,
-                        width: dotSize,
-                        height: dotSize
+                        x: x - self.dotSize / 2,
+                        y: y - self.dotSize / 2,
+                        width: self.dotSize,
+                        height: self.dotSize
                     )
-                    context.fill(Path(ellipseIn: dotRect), with: .color(color))
+                    context.fill(Path(ellipseIn: dotRect), with: .color(self.color))
                 }
             }
         }

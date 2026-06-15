@@ -2,6 +2,10 @@ import SwiftUI
 
 struct CardDetailView: View {
     let card: CardMock
+    /// Present when showing a REAL scanned card from the user's collection.
+    /// Mock-only sections (market chart, comments, fake pills) hide, and
+    /// pricing follows D4: no number without a source — so no number yet.
+    var entity: CardEntity?
     @Environment(\.dismiss) private var dismiss
     @State private var showHint = true
     @State private var scrollPosition: ScrollPosition = .init()
@@ -12,42 +16,42 @@ struct CardDetailView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                splatViewer
-                engagementBar
-                metadata
+                self.splatViewer
+                self.engagementBar
+                self.metadata
             }
         }
         .scrollIndicators(.hidden)
-        .scrollPosition($scrollPosition)
-        .scrollDisabled(isInteractingWithSplat)
+        .scrollPosition(self.$scrollPosition)
+        .scrollDisabled(self.isInteractingWithSplat)
         .contentMargins(.bottom, 96, for: .scrollContent)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         .background(Color.nobleBlack.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
-            headerBar
+            self.headerBar
         }
         .overlay(alignment: .bottom) {
-            actionBar
+            self.actionBar
         }
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
-            scrollPosition.scrollTo(edge: .top)
+            self.scrollPosition.scrollTo(edge: .top)
         }
         .task {
             if ProcessInfo.processInfo.arguments.contains("--scrolled-card") {
                 try? await Task.sleep(for: .milliseconds(800))
                 withAnimation(.smooth(duration: 1.2)) {
-                    scrollPosition.scrollTo(y: 280)
+                    self.scrollPosition.scrollTo(y: 280)
                 }
             }
             if ProcessInfo.processInfo.arguments.contains("--scrolled-market") {
                 try? await Task.sleep(for: .milliseconds(800))
                 withAnimation(.smooth(duration: 1.4)) {
-                    scrollPosition.scrollTo(y: 1100)
+                    self.scrollPosition.scrollTo(y: 1100)
                 }
             }
             try? await Task.sleep(for: .seconds(3))
-            withAnimation(.easeOut(duration: 0.4)) { showHint = false }
+            withAnimation(.easeOut(duration: 0.4)) { self.showHint = false }
         }
     }
 
@@ -55,7 +59,7 @@ struct CardDetailView: View {
 
     private var headerBar: some View {
         HStack {
-            Button { dismiss() } label: {
+            Button { self.dismiss() } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 17, weight: .black))
             }
@@ -84,9 +88,16 @@ struct CardDetailView: View {
                 center: .center, startRadius: 90, endRadius: 420
             )
 
-            SplatViewerView(card: card)
+            if let entity {
+                // `.id(finishRaw)` rebuilds the webview when the user picks
+                // a new finish — the material preset lives in the HTML.
+                CardViewerView(payload: ViewerPayload(entity: entity))
+                    .id(entity.finishRaw)
+            } else {
+                CardViewerView(card: self.card)
+            }
 
-            if showHint {
+            if self.showHint {
                 VStack {
                     Spacer()
                     EyebrowText("DRAG · PINCH · DOUBLE-TAP", color: .white, size: 10)
@@ -114,10 +125,10 @@ struct CardDetailView: View {
         .simultaneousGesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in
-                    if !isInteractingWithSplat { isInteractingWithSplat = true }
+                    if !self.isInteractingWithSplat { self.isInteractingWithSplat = true }
                 }
                 .onEnded { _ in
-                    isInteractingWithSplat = false
+                    self.isInteractingWithSplat = false
                 }
         )
     }
@@ -126,50 +137,50 @@ struct CardDetailView: View {
 
     private var engagementBar: some View {
         HStack(spacing: 0) {
-            engagementItem(
-                icon: isLiked ? "flame.fill" : "flame",
-                count: derivedLikes + (isLiked ? 1 : 0),
-                tintActive: isLiked,
-                burstTrigger: isLiked,
+            self.engagementItem(
+                icon: self.isLiked ? "flame.fill" : "flame",
+                count: self.derivedLikes + (self.isLiked ? 1 : 0),
+                tintActive: self.isLiked,
+                burstTrigger: self.isLiked,
                 burstStyle: .toggle
             ) {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                isLiked.toggle()
+                self.isLiked.toggle()
             }
 
-            engagementItem(
+            self.engagementItem(
                 icon: "bubble.left",
-                count: derivedComments,
-                burstTrigger: commentTapTrigger,
+                count: self.derivedComments,
+                burstTrigger: self.commentTapTrigger,
                 burstStyle: .tap
             ) {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                commentTapTrigger.toggle()
+                self.commentTapTrigger.toggle()
             }
 
-            engagementItem(icon: "eye", count: derivedViews, interactive: false) {}
+            self.engagementItem(icon: "eye", count: self.derivedViews, interactive: false) {}
 
             Spacer(minLength: 0)
 
-            iconAction(
+            self.iconAction(
                 icon: "paperplane",
                 tintActive: false,
-                burstTrigger: shareTapTrigger,
+                burstTrigger: self.shareTapTrigger,
                 burstStyle: .tap
             ) {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                shareTapTrigger.toggle()
+                self.shareTapTrigger.toggle()
             }
             .padding(.trailing, Spacing.l)
 
-            iconAction(
-                icon: isBookmarked ? "bookmark.fill" : "bookmark",
-                tintActive: isBookmarked,
-                burstTrigger: isBookmarked,
+            self.iconAction(
+                icon: self.isBookmarked ? "bookmark.fill" : "bookmark",
+                tintActive: self.isBookmarked,
+                burstTrigger: self.isBookmarked,
                 burstStyle: .toggle
             ) {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                isBookmarked.toggle()
+                self.isBookmarked.toggle()
             }
         }
         .padding(.horizontal, Spacing.xl)
@@ -195,7 +206,7 @@ struct CardDetailView: View {
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(tintActive ? Color.nobleOrange : Color.white.opacity(0.9))
                     .engagementBurst(burstStyle, trigger: burstTrigger)
-                Text(formatCompact(count))
+                Text(self.formatCompact(count))
                     .font(.mono(13))
                     .foregroundStyle(Color.white.opacity(0.9))
                     .contentTransition(.numericText(value: Double(count)))
@@ -223,19 +234,21 @@ struct CardDetailView: View {
     }
 
     private var derivedLikes: Int {
-        max(40, Int(card.market.lastSale / 100))
+        max(40, Int(self.card.market.lastSale / 100))
     }
+
     private var derivedComments: Int {
-        max(3, Int(card.market.lastSale / 1_500))
+        max(3, Int(self.card.market.lastSale / 1500))
     }
+
     private var derivedViews: Int {
-        max(120, Int(card.market.lastSale * 0.4))
+        max(120, Int(self.card.market.lastSale * 0.4))
     }
 
     private func formatCompact(_ n: Int) -> String {
         if n >= 1_000_000 { return String(format: "%.1fM", Double(n) / 1_000_000) }
-        if n >= 10_000 { return String(format: "%.1fK", Double(n) / 1_000) }
-        if n >= 1_000 {
+        if n >= 10000 { return String(format: "%.1fK", Double(n) / 1000) }
+        if n >= 1000 {
             let f = NumberFormatter()
             f.numberStyle = .decimal
             f.locale = Locale(identifier: "en_US")
@@ -248,29 +261,145 @@ struct CardDetailView: View {
 
     private var metadata: some View {
         VStack(alignment: .leading, spacing: Spacing.l) {
-            EyebrowText("\(String(card.year)) \(card.brand.uppercased())", color: .nobleOrange)
+            EyebrowText(self.eyebrowTitle, color: .nobleOrange)
 
-            playerNameStack
+            self.playerNameStack
 
-            pillsRow
+            self.pillsRow
 
-            stats.padding(.vertical, Spacing.m)
+            self.stats.padding(.vertical, Spacing.m)
 
-            MarketSection(card: card)
-                .padding(.bottom, Spacing.s)
-
-            if let note = card.note {
-                story(note: note)
+            if let entity {
+                self.identifySection(entity)
+                self.finishPicker(entity)
             }
 
-            comments
+            if entity == nil {
+                MarketSection(card: self.card)
+                    .padding(.bottom, Spacing.s)
+            } else {
+                self.pricingPlaceholder
+                    .padding(.bottom, Spacing.s)
+            }
+
+            if let note = card.note {
+                self.story(note: note)
+            }
+
+            if entity == nil {
+                self.comments
+            }
         }
         .padding(.horizontal, Spacing.xl)
         .padding(.top, Spacing.xl)
     }
 
+    private var eyebrowTitle: String {
+        if let entity { return entity.displayTitle.uppercased() }
+        return "\(String(self.card.year)) \(self.card.brand.uppercased())"
+    }
+
+    @State private var showIdentifySheet = false
+
+    /// S5 — identification entry point. One explicit tap to spend credits;
+    /// identified cards show their status and allow re-running.
+    @ViewBuilder
+    private func identifySection(_ entity: CardEntity) -> some View {
+        switch entity.identificationStatus {
+        case .pending, .failed, .suggested:
+            Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                self.showIdentifySheet = true
+            } label: {
+                HStack {
+                    Image(systemName: "sparkle.magnifyingglass")
+                        .font(.system(size: 16, weight: .black))
+                    Text("IDENTIFY THIS CARD")
+                        .font(.inter(14, weight: .black))
+                        .tracking(1.5)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .black))
+                }
+                .foregroundStyle(Color.nobleBlack)
+                .padding(Spacing.l)
+                .background(Color.nobleOrange)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.card))
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: self.$showIdentifySheet) {
+                IdentifyCardView(entity: entity)
+                    .presentationBackground(Color.nobleBlack)
+            }
+        case .confirmed, .manual:
+            HStack(spacing: Spacing.s) {
+                NoblePill(
+                    entity.identificationStatus == .confirmed ? "✓ IDENTIFIED" : "✓ MANUAL ENTRY",
+                    style: .filledGreen
+                )
+                Spacer()
+                Button {
+                    self.showIdentifySheet = true
+                } label: {
+                    Text("Re-identify")
+                        .font(.inter(12, weight: .bold))
+                        .underline()
+                        .foregroundStyle(Color.nobleMuted)
+                }
+                .buttonStyle(.plain)
+            }
+            .sheet(isPresented: self.$showIdentifySheet) {
+                IdentifyCardView(entity: entity)
+                    .presentationBackground(Color.nobleBlack)
+            }
+        }
+    }
+
+    /// S4 foil presets — pick a finish and the 3D material answers live.
+    private func finishPicker(_ entity: CardEntity) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            EyebrowText("FINISH", color: .nobleMuted)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Spacing.s) {
+                    ForEach(CardFinish.allCases, id: \.self) { finish in
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            entity.finish = finish
+                            try? CardStore.context.save()
+                        } label: {
+                            NoblePill(
+                                finish.displayName,
+                                style: entity.finish == finish ? .filledOrange : .outlined
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    /// D4 made visible: while identification/pricing aren't wired (S5–S6),
+    /// say so — never a number without a source.
+    private var pricingPlaceholder: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            EyebrowText("MARKET VALUE", color: .nobleMuted)
+            Text(
+                "Not priced yet. Identification and transparent comps arrive with the next update — Noble never shows a value without showing where it came from."
+            )
+            .font(.inter(14, weight: .regular))
+            .foregroundStyle(Color.nobleMuted)
+            .lineSpacing(3)
+            .padding(Spacing.l)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.nobleSurface)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.card))
+        }
+    }
+
     private var playerNameStack: some View {
-        let words = card.playerName.split(separator: " ").map { String($0).uppercased() }
+        let name = self.entity?.displayPlayerName ?? self.card.playerName
+        let words = name.split(separator: " ").map { String($0).uppercased() }
         return VStack(alignment: .leading, spacing: -10) {
             ForEach(Array(words.enumerated()), id: \.offset) { _, word in
                 DisplayText(word, size: 64)
@@ -279,26 +408,51 @@ struct CardDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    @ViewBuilder
     private var pillsRow: some View {
-        HStack(spacing: Spacing.s) {
-            if let grade = card.grade {
-                NoblePill(grade, style: .filledOrange)
+        if let entity {
+            HStack(spacing: Spacing.s) {
+                NoblePill(entity.holderType.pillLabel, style: .filledOrange)
+                NoblePill("3D SCAN", style: .filledYellow)
+                if entity.usedCropFallback {
+                    NoblePill("RECAPTURE SUGGESTED", style: .outlined)
+                }
             }
-            NoblePill("ROOKIE", style: .filledYellow)
-            NoblePill("MINT", style: .outlined)
+        } else {
+            HStack(spacing: Spacing.s) {
+                if let grade = card.grade {
+                    NoblePill(grade, style: .filledOrange)
+                }
+                NoblePill("ROOKIE", style: .filledYellow)
+                NoblePill("MINT", style: .outlined)
+            }
         }
     }
 
     private var stats: some View {
-        StatBlock(items: [
-            StatItem("EST. VALUE", "$\(formatPrice(card.estimatedValue))"),
+        StatBlock(items: self.entity.map(self.entityStats) ?? self.mockStats)
+    }
+
+    private var mockStats: [StatItem] {
+        [
+            StatItem("EST. VALUE", "$\(self.formatPrice(self.card.estimatedValue))"),
             StatItem(
                 "30-DAY",
-                formatTrend(card.trend30d),
-                color: card.trend30d >= 0 ? .nobleSuccess : .nobleLive
+                self.formatTrend(self.card.trend30d),
+                color: self.card.trend30d >= 0 ? .nobleSuccess : .nobleLive
             ),
-            StatItem("GRADE", card.grade ?? "—"),
-        ])
+            StatItem("GRADE", self.card.grade ?? "—")
+        ]
+    }
+
+    private func entityStats(_ entity: CardEntity) -> [StatItem] {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMM d"
+        return [
+            StatItem("EST. VALUE", "—", color: .nobleMuted),
+            StatItem("SIDES", entity.rectifiedBackPath == nil ? "FRONT" : "BOTH"),
+            StatItem("SCANNED", formatter.string(from: entity.createdAt))
+        ]
     }
 
     private func story(note: String) -> some View {
@@ -318,7 +472,7 @@ struct CardDetailView: View {
     private var comments: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
             EyebrowText("COMMENTS", color: .nobleMuted)
-            ForEach(MockDataProvider.comments(for: card.id).prefix(3)) { comment in
+            ForEach(MockDataProvider.comments(for: self.card.id).prefix(3)) { comment in
                 HStack(alignment: .top, spacing: Spacing.s) {
                     Text(comment.authorHandle)
                         .font(.inter(14, weight: .black))
@@ -343,7 +497,7 @@ struct CardDetailView: View {
         GlassEffectContainer(spacing: Spacing.s) {
             HStack(spacing: Spacing.s) {
                 Button {} label: {
-                    Text("PLACE BID")
+                    Text(self.entity == nil ? "PLACE BID" : "SHOWCASE")
                         .font(.inter(14, weight: .black))
                         .tracking(1.5)
                         .textCase(.uppercase)

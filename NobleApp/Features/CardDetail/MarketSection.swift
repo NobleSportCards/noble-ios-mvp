@@ -13,38 +13,41 @@ struct MarketSection: View {
         case d90 = "90D"
         case y1 = "1Y"
         case all = "ALL"
-        var id: String { rawValue }
+        var id: String {
+            rawValue
+        }
     }
 
-    private var market: MarketData { card.market }
+    private var market: MarketData {
+        self.card.market
+    }
 
     private var filteredHistory: [PricePoint] {
         let cal = Calendar.current
-        let cutoff: Date
-        switch timeframe {
-        case .d30: cutoff = cal.date(byAdding: .day, value: -30, to: Date()) ?? .distantPast
-        case .d90: cutoff = cal.date(byAdding: .day, value: -90, to: Date()) ?? .distantPast
-        case .y1:  cutoff = cal.date(byAdding: .year, value: -1, to: Date()) ?? .distantPast
-        case .all: cutoff = .distantPast
+        let cutoff: Date = switch self.timeframe {
+        case .d30: cal.date(byAdding: .day, value: -30, to: Date()) ?? .distantPast
+        case .d90: cal.date(byAdding: .day, value: -90, to: Date()) ?? .distantPast
+        case .y1: cal.date(byAdding: .year, value: -1, to: Date()) ?? .distantPast
+        case .all: .distantPast
         }
-        return market.priceHistory.filter { $0.date >= cutoff }
+        return self.market.priceHistory.filter { $0.date >= cutoff }
     }
 
     private var trendForTimeframe: Double {
-        switch timeframe {
-        case .d30: market.trend30d
-        case .d90: market.trend90d
-        case .y1, .all: market.trend1y
+        switch self.timeframe {
+        case .d30: self.market.trend30d
+        case .d90: self.market.trend90d
+        case .y1, .all: self.market.trend1y
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            chartBlock
+            self.chartBlock
             Divider().background(Color.nobleBorder)
-            popReportBlock
+            self.popReportBlock
             Divider().background(Color.nobleBorder)
-            recentSalesBlock
+            self.recentSalesBlock
         }
         .background(Color.nobleSurface)
         .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
@@ -57,19 +60,19 @@ struct MarketSection: View {
             HStack(alignment: .firstTextBaseline) {
                 EyebrowText("MARKET", color: .nobleOrange)
                 Spacer()
-                EyebrowText("VOL \(market.monthlyVolume)/MO", color: .nobleMuted, size: 9)
+                EyebrowText("VOL \(self.market.monthlyVolume)/MO", color: .nobleMuted, size: 9)
             }
 
             HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
-                Text("$\(formatPrice(market.lastSale))")
+                Text("$\(self.formatPrice(self.market.lastSale))")
                     .font(.druk(38))
                     .foregroundStyle(.white)
-                trendPill(trendForTimeframe)
+                self.trendPill(self.trendForTimeframe)
             }
 
-            timeframePicker
-            chart
-            rangeRow
+            self.timeframePicker
+            self.chart
+            self.rangeRow
         }
         .padding(Spacing.l)
     }
@@ -78,16 +81,16 @@ struct MarketSection: View {
         HStack(spacing: 6) {
             ForEach(Timeframe.allCases) { tf in
                 Button {
-                    withAnimation(.smooth(duration: 0.35)) { timeframe = tf }
+                    withAnimation(.smooth(duration: 0.35)) { self.timeframe = tf }
                 } label: {
                     Text(tf.rawValue)
                         .font(.inter(11, weight: .black))
                         .tracking(1.2)
-                        .foregroundStyle(timeframe == tf ? Color.nobleBlack : Color.nobleMuted)
+                        .foregroundStyle(self.timeframe == tf ? Color.nobleBlack : Color.nobleMuted)
                         .padding(.horizontal, Spacing.m)
                         .padding(.vertical, 7)
                         .frame(maxWidth: .infinity)
-                        .background(timeframe == tf ? Color.nobleOrange : Color.clear)
+                        .background(self.timeframe == tf ? Color.nobleOrange : Color.clear)
                         .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -100,7 +103,7 @@ struct MarketSection: View {
 
     private var chart: some View {
         Chart {
-            ForEach(filteredHistory) { point in
+            ForEach(self.filteredHistory) { point in
                 AreaMark(
                     x: .value("Date", point.date),
                     y: .value("Price", point.price)
@@ -109,7 +112,7 @@ struct MarketSection: View {
                     LinearGradient(
                         colors: [
                             Color.nobleOrange.opacity(0.42),
-                            Color.nobleOrange.opacity(0.02),
+                            Color.nobleOrange.opacity(0.02)
                         ],
                         startPoint: .top, endPoint: .bottom
                     )
@@ -130,7 +133,7 @@ struct MarketSection: View {
                 AxisGridLine().foregroundStyle(Color.nobleBorder.opacity(0.35))
                 AxisValueLabel {
                     if let p = v.as(Double.self) {
-                        Text("$\(formatCompact(p))")
+                        Text("$\(self.formatCompact(p))")
                             .font(.inter(9, weight: .medium))
                             .foregroundStyle(Color.nobleMuted)
                     }
@@ -149,11 +152,11 @@ struct MarketSection: View {
 
     private var rangeRow: some View {
         HStack {
-            stat(label: "LOW", value: "$\(formatCompact(market.lowSale))")
+            self.stat(label: "LOW", value: "$\(self.formatCompact(self.market.lowSale))")
             Spacer()
-            stat(label: "HIGH", value: "$\(formatCompact(market.highSale))")
+            self.stat(label: "HIGH", value: "$\(self.formatCompact(self.market.highSale))")
             Spacer()
-            stat(label: "AVG", value: "$\(formatCompact((market.lowSale + market.highSale) / 2))")
+            self.stat(label: "AVG", value: "$\(self.formatCompact((self.market.lowSale + self.market.highSale) / 2))")
         }
     }
 
@@ -173,15 +176,19 @@ struct MarketSection: View {
             HStack(alignment: .firstTextBaseline) {
                 EyebrowText("POPULATION", color: .nobleOrange)
                 Spacer()
-                EyebrowText("\(formatNumber(market.totalGraded)) GRADED", color: .nobleMuted, size: 9)
+                EyebrowText("\(self.formatNumber(self.market.totalGraded)) GRADED", color: .nobleMuted, size: 9)
             }
 
             VStack(spacing: 6) {
-                let maxCount = market.popReport.map(\.count).max() ?? 1
-                ForEach(market.popReport) { gc in
-                    popBar(grade: gc.grade, count: gc.count, max: maxCount,
-                           isOwned: gc.grade == card.grade?.replacingOccurrences(of: "PSA ", with: "")
-                                                          .replacingOccurrences(of: "BGS ", with: ""))
+                let maxCount = self.market.popReport.map(\.count).max() ?? 1
+                ForEach(self.market.popReport) { gc in
+                    self.popBar(
+                        grade: gc.grade,
+                        count: gc.count,
+                        max: maxCount,
+                        isOwned: gc.grade == self.card.grade?.replacingOccurrences(of: "PSA ", with: "")
+                            .replacingOccurrences(of: "BGS ", with: "")
+                    )
                 }
             }
         }
@@ -206,7 +213,7 @@ struct MarketSection: View {
             }
             .frame(height: 14)
 
-            Text(formatNumber(count))
+            Text(self.formatNumber(count))
                 .font(.mono(12))
                 .foregroundStyle(.white.opacity(0.85))
                 .frame(width: 60, alignment: .trailing)
@@ -224,18 +231,18 @@ struct MarketSection: View {
             }
 
             VStack(spacing: 10) {
-                let visible = showAllSales ? market.recentSales : Array(market.recentSales.prefix(5))
+                let visible = self.showAllSales ? self.market.recentSales : Array(self.market.recentSales.prefix(5))
                 ForEach(visible) { sale in
-                    saleRow(sale)
+                    self.saleRow(sale)
                 }
             }
 
-            if !showAllSales && market.recentSales.count > 5 {
+            if !self.showAllSales, self.market.recentSales.count > 5 {
                 Button {
-                    withAnimation(.smooth) { showAllSales = true }
+                    withAnimation(.smooth) { self.showAllSales = true }
                 } label: {
                     HStack(spacing: 4) {
-                        Text("View all \(market.recentSales.count) sales")
+                        Text("View all \(self.market.recentSales.count) sales")
                             .font(.inter(13, weight: .black))
                             .tracking(0.5)
                         Image(systemName: "arrow.right")
@@ -251,7 +258,7 @@ struct MarketSection: View {
 
     private func saleRow(_ sale: SaleMock) -> some View {
         HStack(spacing: Spacing.s) {
-            Text(formatRelativeDate(sale.date))
+            Text(self.formatRelativeDate(sale.date))
                 .font(.inter(12, weight: .medium))
                 .foregroundStyle(Color.nobleMuted)
                 .frame(width: 64, alignment: .leading)
@@ -266,11 +273,11 @@ struct MarketSection: View {
 
             Spacer()
 
-            Text("$\(formatPrice(sale.price))")
+            Text("$\(self.formatPrice(sale.price))")
                 .font(.mono(13))
                 .foregroundStyle(.white)
 
-            trendIcon(sale.priceChange)
+            self.trendIcon(sale.priceChange)
                 .frame(width: 18)
         }
     }
@@ -322,7 +329,7 @@ struct MarketSection: View {
 
     private func formatCompact(_ value: Double) -> String {
         if value >= 1_000_000 { return String(format: "%.1fM", value / 1_000_000) }
-        if value >= 1_000 { return String(format: "%.1fK", value / 1_000) }
+        if value >= 1000 { return String(format: "%.1fK", value / 1000) }
         return String(format: "%.0f", value)
     }
 

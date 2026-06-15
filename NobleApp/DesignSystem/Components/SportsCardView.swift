@@ -3,8 +3,13 @@ import SwiftUI
 struct SportsCardView: View {
     let card: CardMock
 
-    private var primary: Color { Color(hex: card.teamColorPrimary) }
-    private var secondary: Color { Color(hex: card.teamColorSecondary) }
+    private var primary: Color {
+        Color(hex: self.card.teamColorPrimary)
+    }
+
+    private var secondary: Color {
+        Color(hex: self.card.teamColorSecondary)
+    }
 
     var body: some View {
         if let asset = card.imageAssetName, UIImage(named: asset) != nil {
@@ -15,7 +20,7 @@ struct SportsCardView: View {
                 .compositingGroup()
                 .shadow(color: .black.opacity(0.55), radius: 14, x: 0, y: 6)
         } else {
-            proceduralCard
+            self.proceduralCard
                 .aspectRatio(5.0 / 7.0, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .compositingGroup()
@@ -25,12 +30,12 @@ struct SportsCardView: View {
 
     private var proceduralCard: some View {
         ZStack {
-            background
-            refractor
-            playerFigure
-            foilShine
-            content
-            border
+            self.background
+            self.refractor
+            self.playerFigure
+            self.foilShine
+            self.content
+            self.border
         }
     }
 
@@ -38,12 +43,12 @@ struct SportsCardView: View {
 
     @ViewBuilder
     private var background: some View {
-        switch card.style {
+        switch self.card.style {
         case .vintage:
             ZStack {
                 Color(hex: 0xF4EBD3)
                 LinearGradient(
-                    colors: [primary.opacity(0.0), primary.opacity(0.18)],
+                    colors: [self.primary.opacity(0.0), self.primary.opacity(0.18)],
                     startPoint: .top, endPoint: .bottom
                 )
             }
@@ -52,14 +57,14 @@ struct SportsCardView: View {
                 colors: [
                     Color(hex: 0xFFD650),
                     Color(hex: 0xFFB400),
-                    Color(hex: 0xFFD650),
+                    Color(hex: 0xFFD650)
                 ],
                 startPoint: .top, endPoint: .bottom
             )
         default:
             ZStack {
                 LinearGradient(
-                    colors: [primary, primary.opacity(0.7), secondary],
+                    colors: [self.primary, self.primary.opacity(0.7), self.secondary],
                     startPoint: .topLeading, endPoint: .bottomTrailing
                 )
                 RadialGradient(
@@ -75,7 +80,7 @@ struct SportsCardView: View {
 
     @ViewBuilder
     private var refractor: some View {
-        switch card.style {
+        switch self.card.style {
         case .chrome:
             AngularGradient(
                 colors: [
@@ -87,7 +92,7 @@ struct SportsCardView: View {
                     Color.blue.opacity(0.18),
                     Color.purple.opacity(0.18),
                     Color.pink.opacity(0.18),
-                    Color.red.opacity(0.18),
+                    Color.red.opacity(0.18)
                 ],
                 center: .center,
                 startAngle: .degrees(0),
@@ -100,13 +105,13 @@ struct SportsCardView: View {
                 LinearGradient(
                     colors: [
                         .clear, .cyan.opacity(0.20), .clear,
-                        .pink.opacity(0.16), .clear, .yellow.opacity(0.20), .clear,
+                        .pink.opacity(0.16), .clear, .yellow.opacity(0.20), .clear
                     ],
                     startPoint: .topLeading, endPoint: .bottomTrailing
                 )
                 LinearGradient(
                     colors: [
-                        .clear, .purple.opacity(0.14), .clear, .orange.opacity(0.18), .clear,
+                        .clear, .purple.opacity(0.14), .clear, .orange.opacity(0.18), .clear
                     ],
                     startPoint: .topTrailing, endPoint: .bottomLeading
                 )
@@ -119,7 +124,7 @@ struct SportsCardView: View {
                     .yellow.opacity(0.22),
                     .cyan.opacity(0.15),
                     .pink.opacity(0.18),
-                    .clear,
+                    .clear
                 ],
                 center: UnitPoint(x: 0.5, y: 0.4),
                 startRadius: 10, endRadius: 280
@@ -139,7 +144,7 @@ struct SportsCardView: View {
                     Color.cyan.opacity(0.4),
                     Color.purple.opacity(0.4),
                     Color.pink.opacity(0.4),
-                    Color.red.opacity(0.4),
+                    Color.red.opacity(0.4)
                 ],
                 center: .center,
                 startAngle: .degrees(45), endAngle: .degrees(405)
@@ -153,9 +158,9 @@ struct SportsCardView: View {
 
     @ViewBuilder
     private var playerFigure: some View {
-        let symbol = sportSymbol
+        let symbol = self.sportSymbol
 
-        if card.style == .pokemonHolo {
+        if self.card.style == .pokemonHolo {
             Image(systemName: "flame.fill")
                 .resizable()
                 .scaledToFit()
@@ -166,11 +171,11 @@ struct SportsCardView: View {
                 .padding(.bottom, 92)
                 .shadow(color: .red, radius: 18, y: 0)
                 .shadow(color: .yellow.opacity(0.8), radius: 12, y: 0)
-        } else if card.style == .vintage {
+        } else if self.card.style == .vintage {
             ZStack {
                 RoundedRectangle(cornerRadius: 4)
                     .fill(LinearGradient(
-                        colors: [primary.opacity(0.95), primary, secondary],
+                        colors: [self.primary.opacity(0.95), self.primary, self.secondary],
                         startPoint: .topLeading, endPoint: .bottomTrailing
                     ))
 
@@ -194,19 +199,19 @@ struct SportsCardView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 32)
                 .padding(.bottom, 88)
-                .shadow(color: secondary, radius: 22, y: 0)
+                .shadow(color: self.secondary, radius: 22, y: 0)
                 .shadow(color: .black.opacity(0.65), radius: 12, y: 6)
         }
     }
 
     private var sportSymbol: String {
-        switch card.sport {
-        case "NBA":     "figure.basketball"
-        case "NFL":     "figure.american.football"
-        case "MLB":     "figure.baseball"
-        case "NHL":     "figure.hockey"
+        switch self.card.sport {
+        case "NBA": "figure.basketball"
+        case "NFL": "figure.american.football"
+        case "MLB": "figure.baseball"
+        case "NHL": "figure.hockey"
         case "Pokémon": "flame.fill"
-        default:        "sparkles"
+        default: "sparkles"
         }
     }
 
@@ -217,7 +222,7 @@ struct SportsCardView: View {
             stops: [
                 .init(color: .white.opacity(0.45), location: 0),
                 .init(color: .white.opacity(0.10), location: 0.18),
-                .init(color: .clear, location: 0.45),
+                .init(color: .clear, location: 0.45)
             ],
             startPoint: .top, endPoint: .bottom
         )
@@ -229,26 +234,26 @@ struct SportsCardView: View {
 
     @ViewBuilder
     private var content: some View {
-        if card.style == .pokemonHolo {
-            pokemonContent
-        } else if card.style == .vintage {
-            vintageContent
+        if self.card.style == .pokemonHolo {
+            self.pokemonContent
+        } else if self.card.style == .vintage {
+            self.vintageContent
         } else {
-            modernContent
+            self.modernContent
         }
     }
 
     private var modernContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                Text(card.brand.uppercased())
+                Text(self.card.brand.uppercased())
                     .font(.inter(8, weight: .black))
                     .tracking(1.5)
                     .foregroundStyle(.white.opacity(0.85))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                 Spacer(minLength: 4)
-                Text("#\(card.cardNumber)")
+                Text("#\(self.card.cardNumber)")
                     .font(.inter(8, weight: .black))
                     .tracking(1)
                     .foregroundStyle(.white.opacity(0.7))
@@ -260,7 +265,7 @@ struct SportsCardView: View {
             Spacer()
 
             VStack(alignment: .leading, spacing: 2) {
-                if card.isRookie {
+                if self.card.isRookie {
                     Text("RC")
                         .font(.inter(7, weight: .black))
                         .tracking(1)
@@ -272,22 +277,22 @@ struct SportsCardView: View {
                         .padding(.bottom, 2)
                 }
 
-                Text(card.playerName.uppercased())
+                Text(self.card.playerName.uppercased())
                     .font(.druk(20))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.4)
 
                 HStack(spacing: 4) {
-                    Text(card.position)
+                    Text(self.card.position)
                         .font(.inter(8, weight: .black))
                         .tracking(1)
-                        .foregroundStyle(secondary)
+                        .foregroundStyle(self.secondary)
                         .lineLimit(1)
                     Rectangle()
-                        .fill(secondary.opacity(0.7))
+                        .fill(self.secondary.opacity(0.7))
                         .frame(width: 8, height: 1)
-                    Text(card.team.uppercased())
+                    Text(self.card.team.uppercased())
                         .font(.inter(7, weight: .bold))
                         .tracking(0.8)
                         .foregroundStyle(.white.opacity(0.7))
@@ -310,18 +315,18 @@ struct SportsCardView: View {
     private var vintageContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Rectangle().fill(primary).frame(width: 16)
-                Text("\(card.brand) · \(card.year)".uppercased())
+                Rectangle().fill(self.primary).frame(width: 16)
+                Text("\(self.card.brand) · \(self.card.year)".uppercased())
                     .font(.inter(7, weight: .black))
                     .tracking(2)
                     .foregroundStyle(Color.nobleBlack)
                     .padding(.horizontal, 8)
                 Spacer()
-                Text("#\(card.cardNumber)")
+                Text("#\(self.card.cardNumber)")
                     .font(.inter(7, weight: .black))
                     .foregroundStyle(Color.nobleBlack)
                     .padding(.trailing, 8)
-                Rectangle().fill(secondary).frame(width: 16)
+                Rectangle().fill(self.secondary).frame(width: 16)
             }
             .frame(height: 16)
             .background(Color.white.opacity(0.55))
@@ -329,20 +334,20 @@ struct SportsCardView: View {
             Spacer()
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(card.playerName.uppercased())
+                Text(self.card.playerName.uppercased())
                     .font(.inter(15, weight: .black))
                     .tracking(0.5)
                     .foregroundStyle(Color.nobleBlack)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                 HStack(spacing: 4) {
-                    Text(card.position)
+                    Text(self.card.position)
                         .font(.inter(8, weight: .black))
-                        .foregroundStyle(primary)
+                        .foregroundStyle(self.primary)
                     Text("·")
                         .font(.inter(8))
                         .foregroundStyle(.black.opacity(0.4))
-                    Text(card.team.uppercased())
+                    Text(self.card.team.uppercased())
                         .font(.inter(7, weight: .bold))
                         .foregroundStyle(.black.opacity(0.7))
                         .lineLimit(1)
@@ -359,11 +364,11 @@ struct SportsCardView: View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 4) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(card.position.uppercased())
+                    Text(self.card.position.uppercased())
                         .font(.inter(6, weight: .black))
                         .foregroundStyle(.black.opacity(0.7))
                         .lineLimit(1)
-                    Text(card.playerName)
+                    Text(self.card.playerName)
                         .font(.inter(13, weight: .black))
                         .foregroundStyle(.black)
                         .lineLimit(1)
@@ -389,7 +394,7 @@ struct SportsCardView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 2) {
-                    ForEach(0..<3, id: \.self) { _ in
+                    ForEach(0 ..< 3, id: \.self) { _ in
                         Circle()
                             .fill(.red)
                             .frame(width: 8, height: 8)
@@ -423,7 +428,7 @@ struct SportsCardView: View {
 
     @ViewBuilder
     private var border: some View {
-        switch card.style {
+        switch self.card.style {
         case .vintage:
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.8), lineWidth: 6)
@@ -437,7 +442,7 @@ struct SportsCardView: View {
                         colors: [
                             Color.white.opacity(0.5),
                             Color.white.opacity(0.15),
-                            Color.black.opacity(0.4),
+                            Color.black.opacity(0.4)
                         ],
                         startPoint: .top, endPoint: .bottom
                     ),

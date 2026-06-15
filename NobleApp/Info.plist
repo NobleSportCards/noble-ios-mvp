@@ -53,5 +53,7 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<false/>
+	<key>XimilarAPIKey</key>
+	<string>$(XIMILAR_API_KEY)</string>
 </dict>
 </plist>

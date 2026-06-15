@@ -1,11 +1,11 @@
 import SwiftUI
 
 private enum MarketFilter: String, CaseIterable, Hashable {
-    case all      = "ALL"
-    case auction  = "AUCTIONS"
-    case buyNow   = "BUY NOW"
-    case ending   = "ENDING SOON"
-    case watch    = "WATCHLIST"
+    case all = "ALL"
+    case auction = "AUCTIONS"
+    case buyNow = "BUY NOW"
+    case ending = "ENDING SOON"
+    case watch = "WATCHLIST"
 }
 
 struct MarketplaceView: View {
@@ -17,12 +17,12 @@ struct MarketplaceView: View {
     private let listings = AuctionMockProvider.marketListings
 
     private var filteredListings: [AuctionListing] {
-        switch filter {
-        case .all:     listings
-        case .auction: listings.filter { $0.type == .auction }
-        case .buyNow:  listings.filter { $0.type == .buyNow }
-        case .ending:  listings.filter { $0.isUrgent || ($0.endsInMs ?? .max) < 3 * 3_600_000 }
-        case .watch:   listings.filter { saved.contains($0.id) }
+        switch self.filter {
+        case .all: self.listings
+        case .auction: self.listings.filter { $0.type == .auction }
+        case .buyNow: self.listings.filter { $0.type == .buyNow }
+        case .ending: self.listings.filter { $0.isUrgent || ($0.endsInMs ?? .max) < 3 * 3_600_000 }
+        case .watch: self.listings.filter { self.saved.contains($0.id) }
         }
     }
 
@@ -32,34 +32,36 @@ struct MarketplaceView: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    header
+                    self.header
                         .padding(.horizontal, Spacing.l)
                         .padding(.top, 8)
 
-                    liveDropBanner
+                    self.liveDropBanner
                         .padding(.horizontal, Spacing.l)
                         .padding(.top, Spacing.s)
                         .padding(.bottom, Spacing.m)
 
-                    filterTabs
+                    self.filterTabs
                         .padding(.bottom, Spacing.m)
 
-                    grid
+                    self.grid
                         .padding(.horizontal, Spacing.l)
                         .padding(.bottom, 120)
                 }
             }
             .scrollIndicators(.hidden)
         }
-        .sheet(item: $pickedAuction) { listing in
+        .sheet(item: self.$pickedAuction) { listing in
             NavigationStack {
-                AuctionDetailView(listing: listing,
-                                  onOpenLive: { showLive = true })
+                AuctionDetailView(
+                    listing: listing,
+                    onOpenLive: { self.showLive = true }
+                )
             }
             .presentationBackground(Color.nobleBlack)
         }
-        .fullScreenCover(isPresented: $showLive) {
-            LiveDropView(onClose: { showLive = false })
+        .fullScreenCover(isPresented: self.$showLive) {
+            LiveDropView(onClose: { self.showLive = false })
         }
     }
 
@@ -84,7 +86,7 @@ struct MarketplaceView: View {
 
     private var liveDropBanner: some View {
         Button {
-            showLive = true
+            self.showLive = true
         } label: {
             ZStack {
                 HStack(spacing: 12) {
@@ -130,16 +132,16 @@ struct MarketplaceView: View {
             HStack(spacing: 6) {
                 ForEach(MarketFilter.allCases, id: \.self) { f in
                     Button {
-                        filter = f
+                        self.filter = f
                     } label: {
                         Text(f.rawValue)
                             .font(.inter(11, weight: .black))
                             .tracking(1)
-                            .foregroundStyle(filter == f ? Color.nobleBlack : Color.white)
+                            .foregroundStyle(self.filter == f ? Color.nobleBlack : Color.white)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                             .background(
-                                Capsule().fill(filter == f ? Color.white : Color.nobleSurface)
+                                Capsule().fill(self.filter == f ? Color.white : Color.nobleSurface)
                             )
                     }
                     .buttonStyle(.plain)
@@ -151,20 +153,20 @@ struct MarketplaceView: View {
 
     private let cols = [
         GridItem(.flexible(), spacing: 10),
-        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
     ]
 
     private var grid: some View {
-        LazyVGrid(columns: cols, spacing: 10) {
-            ForEach(filteredListings) { listing in
+        LazyVGrid(columns: self.cols, spacing: 10) {
+            ForEach(self.filteredListings) { listing in
                 MarketCardCell(
                     listing: listing,
-                    isSaved: saved.contains(listing.id),
+                    isSaved: self.saved.contains(listing.id),
                     onToggleSave: {
-                        if saved.contains(listing.id) { saved.remove(listing.id) }
-                        else { saved.insert(listing.id) }
+                        if self.saved.contains(listing.id) { self.saved.remove(listing.id) }
+                        else { self.saved.insert(listing.id) }
                     },
-                    onTap: { pickedAuction = listing }
+                    onTap: { self.pickedAuction = listing }
                 )
             }
         }
@@ -180,19 +182,19 @@ private struct MarketCardCell: View {
     let onTap: () -> Void
 
     var body: some View {
-        Button(action: onTap) {
+        Button(action: self.onTap) {
             VStack(spacing: 0) {
                 ZStack(alignment: .topLeading) {
-                    SportsCardView(card: listing.card)
+                    SportsCardView(card: self.listing.card)
                         .padding(10)
 
-                    typeBadge
+                    self.typeBadge
                         .padding(14)
 
-                    Button(action: onToggleSave) {
-                        Image(systemName: isSaved ? "heart.fill" : "heart")
+                    Button(action: self.onToggleSave) {
+                        Image(systemName: self.isSaved ? "heart.fill" : "heart")
                             .font(.system(size: 14, weight: .black))
-                            .foregroundStyle(isSaved ? Color.nobleOrange : Color.white)
+                            .foregroundStyle(self.isSaved ? Color.nobleOrange : Color.white)
                             .frame(width: 32, height: 32)
                             .background(
                                 Circle().fill(Color.nobleBlack)
@@ -203,18 +205,18 @@ private struct MarketCardCell: View {
                     .frame(maxWidth: .infinity, alignment: .topTrailing)
                     .padding(14)
 
-                    if listing.isHot {
+                    if self.listing.isHot {
                         VStack {
                             HStack {
                                 Spacer()
-                                hotBadge
+                                self.hotBadge
                             }
                             Spacer()
                         }
                     }
                 }
 
-                meta
+                self.meta
             }
             .background(Color.nobleSurface)
             .overlay(
@@ -228,13 +230,13 @@ private struct MarketCardCell: View {
 
     @ViewBuilder
     private var typeBadge: some View {
-        switch listing.type {
+        switch self.listing.type {
         case .auction:
             HStack(spacing: 5) {
-                if listing.isUrgent {
+                if self.listing.isUrgent {
                     Circle().fill(.white).frame(width: 5, height: 5)
                 }
-                Text("BID · \(listing.endsLabel ?? "")")
+                Text("BID · \(self.listing.endsLabel ?? "")")
                     .font(.inter(9, weight: .black))
                     .tracking(1)
             }
@@ -243,7 +245,7 @@ private struct MarketCardCell: View {
             .padding(.vertical, 4)
             .background(
                 Capsule()
-                    .fill(listing.isUrgent ? Color.nobleLive : Color.nobleBlack)
+                    .fill(self.listing.isUrgent ? Color.nobleLive : Color.nobleBlack)
                     .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1))
             )
         case .buyNow:
@@ -274,14 +276,14 @@ private struct MarketCardCell: View {
 
     private var meta: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(listing.card.playerName.uppercased())
+            Text(self.listing.card.playerName.uppercased())
                 .font(.druk(13))
                 .tracking(-0.3)
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .truncationMode(.tail)
             HStack(alignment: .firstTextBaseline) {
-                Text(listing.price.nobleCurrency)
+                Text(self.listing.price.nobleCurrency)
                     .font(.system(size: 14, weight: .black, design: .monospaced))
                     .foregroundStyle(.white)
                     .monospacedDigit()
@@ -294,7 +296,7 @@ private struct MarketCardCell: View {
                     HStack(spacing: 3) {
                         Image(systemName: "eye.fill")
                             .font(.system(size: 9))
-                        Text("\(listing.watching)")
+                        Text("\(self.listing.watching)")
                             .font(.system(size: 10, weight: .black, design: .monospaced))
                     }
                     .foregroundStyle(Color.nobleMuted)

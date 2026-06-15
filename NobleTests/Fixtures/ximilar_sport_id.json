@@ -1,0 +1,68 @@
+{
+  "records": [
+    {
+      "_status": { "code": 200, "text": "OK", "request_id": "fixture" },
+      "_id": "fixture-record",
+      "_width": 1200,
+      "_height": 1600,
+      "Category": "Card/Sport Card",
+      "_objects": [
+        {
+          "name": "Card",
+          "id": "fixture-object",
+          "bound_box": [77, 97, 1096, 1464],
+          "prob": 0.85,
+          "_tags": {
+            "Side": [{ "prob": 0.976, "name": "front" }],
+            "Subcategory": [{ "prob": 0.849, "name": "MMA" }],
+            "Foil/Holo": [{ "prob": 0.994, "name": "Foil/Holo" }],
+            "Graded": [{ "prob": 0.979, "name": "no" }]
+          },
+          "_identification": {
+            "best_match": {
+              "year": "2021",
+              "name": "Jiri Prochazka",
+              "set_name": "Chronicles",
+              "card_type": "Rookie Card",
+              "card_number": "128",
+              "subcategory": "MMA",
+              "sub_set": "UFC",
+              "company": "Panini",
+              "full_name": "Jiri Prochazka 2021 #128 Panini Chronicles UFC",
+              "links": {
+                "ebay.com": "https://www.ebay.com/sch/i.html?_nkw=Jiri+Prochazka",
+                "comc.com": "https://www.comc.com/Cards,=Jiri+Prochazka"
+              }
+            },
+            "alternatives": [
+              {
+                "year": "2021",
+                "name": "Jiri Prochazka",
+                "set_name": "Chronicles",
+                "card_number": "128",
+                "sub_set": "UFC",
+                "subcategory": "MMA",
+                "company": "Panini",
+                "full_name": "Jiri Prochazka 2021 #128 Panini Chronicles UFC",
+                "links": {}
+              },
+              {
+                "year": "2021",
+                "name": "Jiri Prochazka",
+                "set_name": "Select",
+                "card_number": "44",
+                "subcategory": "MMA",
+                "company": "Panini",
+                "full_name": "Jiri Prochazka 2021 #44 Panini Select UFC",
+                "links": {}
+              }
+            ],
+            "distances": [0.2077, 0.3305, 0.3641]
+          }
+        }
+      ],
+      "Graded Slab": [{ "prob": 0.979, "name": "no" }]
+    }
+  ],
+  "status": { "code": 200, "text": "OK", "request_id": "fixture" }
+}

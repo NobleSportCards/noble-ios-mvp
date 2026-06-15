@@ -12,9 +12,9 @@ struct EngagementBurst: ViewModifier {
     func body(content: Content) -> some View {
         content.phaseAnimator(
             [0.0, 1.0, 0.0],
-            trigger: trigger,
+            trigger: self.trigger,
             content: { view, value in
-                applyMotion(to: view, value: value)
+                self.applyMotion(to: view, value: value)
             },
             animation: { value in
                 value == 1.0
@@ -25,8 +25,8 @@ struct EngagementBurst: ViewModifier {
     }
 
     @ViewBuilder
-    private func applyMotion<V: View>(to view: V, value: Double) -> some View {
-        switch style {
+    private func applyMotion(to view: some View, value: Double) -> some View {
+        switch self.style {
         case .toggle:
             view
                 .scaleEffect(1.0 + value * 0.18)
@@ -68,7 +68,7 @@ extension View {
                     Image(systemName: likeCount.isMultiple(of: 2) ? "flame" : "flame.fill")
                         .font(.system(size: 28, weight: .semibold))
                         .foregroundStyle(likeCount > 0 && !likeCount.isMultiple(of: 2)
-                                         ? Color.nobleOrange : Color.white)
+                            ? Color.nobleOrange : Color.white)
                         .engagementBurst(.toggle, trigger: !likeCount.isMultiple(of: 2))
                 }
 
@@ -96,7 +96,7 @@ extension View {
                     Image(systemName: bookmarkCount.isMultiple(of: 2) ? "bookmark" : "bookmark.fill")
                         .font(.system(size: 28, weight: .semibold))
                         .foregroundStyle(bookmarkCount > 0 && !bookmarkCount.isMultiple(of: 2)
-                                         ? Color.nobleOrange : Color.white)
+                            ? Color.nobleOrange : Color.white)
                         .engagementBurst(.toggle, trigger: !bookmarkCount.isMultiple(of: 2))
                 }
             }

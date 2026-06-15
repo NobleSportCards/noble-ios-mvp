@@ -15,9 +15,9 @@ struct CountdownChip: View {
     }
 
     private var formatted: String {
-        let h = ms / 3_600_000
-        let m = (ms % 3_600_000) / 60_000
-        let s = (ms % 60_000) / 1_000
+        let h = self.ms / 3_600_000
+        let m = (ms % 3_600_000) / 60000
+        let s = (ms % 60000) / 1000
         if h > 0 {
             return String(format: "%d:%02d:%02d", h, m, s)
         } else {
@@ -28,13 +28,13 @@ struct CountdownChip: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle()
-                .fill(urgent ? Color.white : Color.nobleSuccess)
+                .fill(self.urgent ? Color.white : Color.nobleSuccess)
                 .frame(width: 7, height: 7)
-                .scaleEffect(pulse ? 0.55 : 1.0)
-                .opacity(pulse ? 0.45 : 1.0)
-                .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: pulse)
+                .scaleEffect(self.pulse ? 0.55 : 1.0)
+                .opacity(self.pulse ? 0.45 : 1.0)
+                .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: self.pulse)
 
-            Text(formatted)
+            Text(self.formatted)
                 .font(.system(size: 11, weight: .heavy, design: .monospaced))
                 .foregroundStyle(.white)
                 .monospacedDigit()
@@ -43,23 +43,23 @@ struct CountdownChip: View {
         .padding(.vertical, 6)
         .background(
             Capsule()
-                .fill(urgent ? Color.nobleLive : Color.nobleBlack)
+                .fill(self.urgent ? Color.nobleLive : Color.nobleBlack)
                 .overlay(
                     Capsule()
-                        .strokeBorder(urgent ? Color.nobleLive : Color.nobleBorder, lineWidth: 1.5)
+                        .strokeBorder(self.urgent ? Color.nobleLive : Color.nobleBorder, lineWidth: 1.5)
                 )
         )
-        .onAppear { pulse = true }
-        .onReceive(timer) { _ in
-            ms = max(0, ms - 1000)
+        .onAppear { self.pulse = true }
+        .onReceive(self.timer) { _ in
+            self.ms = max(0, self.ms - 1000)
         }
     }
 }
 
 #Preview {
     HStack(spacing: 12) {
-        CountdownChip(initialMs: 47 * 60_000 + 22_000)
-        CountdownChip(initialMs: 32_000, urgent: true)
+        CountdownChip(initialMs: 47 * 60000 + 22000)
+        CountdownChip(initialMs: 32000, urgent: true)
     }
     .padding()
     .background(Color.nobleBlack)

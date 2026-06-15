@@ -39,6 +39,10 @@ fastlane/test_output
 .env
 .env.local
 
+# Secrets — NEVER commit API keys (CLAUDE.md). Copy Secrets.example.xcconfig
+# to Secrets.xcconfig and fill in your keys.
+Config/Secrets.xcconfig
+
 # Old screenshot artifacts at repo root (not docs/ — those are tracked)
 /screen-*.png
 /welcome-screen*.png

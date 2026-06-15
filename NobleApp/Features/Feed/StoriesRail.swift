@@ -6,8 +6,8 @@ struct StoriesRail: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Spacing.l) {
-                ForEach(collectors) { collector in
-                    storyAvatar(for: collector)
+                ForEach(self.collectors) { collector in
+                    self.storyAvatar(for: collector)
                 }
             }
             .padding(.horizontal, Spacing.xl)
@@ -29,7 +29,7 @@ struct StoriesRail: View {
                     .fill(Color(hex: collector.avatarColorHex))
                     .frame(width: 54, height: 54)
                     .overlay {
-                        Text(initials(for: collector.handle))
+                        Text(self.initials(for: collector.handle))
                             .font(.inter(18, weight: .black))
                             .foregroundStyle(.white)
                     }

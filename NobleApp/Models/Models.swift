@@ -155,7 +155,7 @@ struct CollectorMock: Identifiable, Hashable {
 }
 
 struct CommentMock: Identifiable, Hashable {
-    let id: UUID = UUID()
+    let id: UUID = .init()
     let authorHandle: String
     let body: String
     let likes: Int
@@ -165,19 +165,19 @@ struct CommentMock: Identifiable, Hashable {
 // MARK: — Market data (price history, pop report, recent sales)
 
 struct PricePoint: Identifiable, Hashable {
-    let id: UUID = UUID()
+    let id: UUID = .init()
     let date: Date
     let price: Double
 }
 
 struct GradeCount: Identifiable, Hashable {
-    let id: UUID = UUID()
+    let id: UUID = .init()
     let grade: String
     let count: Int
 }
 
 struct SaleMock: Identifiable, Hashable {
-    let id: UUID = UUID()
+    let id: UUID = .init()
     let date: Date
     let grade: String
     let price: Double

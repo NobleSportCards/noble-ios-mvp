@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <pattern id="halftone" width="38" height="38" patternUnits="userSpaceOnUse">
+      <circle cx="19" cy="19" r="3" fill="#0A0A0A" fill-opacity="0.16"/>
+    </pattern>
+  </defs>
+  <rect width="1024" height="1024" fill="#FF4F1F"/>
+  <rect width="1024" height="1024" fill="url(#halftone)"/>
+  <polygon points="512.00,212.00 549.89,420.54 724.13,299.87 603.46,474.11 812.00,512.00 603.46,549.89 724.13,724.13 549.89,603.46 512.00,812.00 474.11,603.46 299.87,724.13 420.54,549.89 212.00,512.00 420.54,474.11 299.87,299.87 474.11,420.54" fill="#0A0A0A"/>
+</svg>

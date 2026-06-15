@@ -18,17 +18,17 @@ struct ActivityView: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    header
+                    self.header
                         .padding(.horizontal, Spacing.l)
                         .padding(.top, 8)
-                    filterTabs
+                    self.filterTabs
                         .padding(.horizontal, Spacing.l)
                         .padding(.top, Spacing.s)
                         .padding(.bottom, Spacing.m)
-                    milestoneHero
+                    self.milestoneHero
                         .padding(.horizontal, Spacing.l)
                         .padding(.bottom, 14)
-                    list
+                    self.list
                         .padding(.horizontal, Spacing.l)
                         .padding(.bottom, 100)
                 }
@@ -48,7 +48,7 @@ struct ActivityView: View {
                     .foregroundStyle(.white)
             }
             Spacer()
-            Button(action: onAddCard) {
+            Button(action: self.onAddCard) {
                 Image(systemName: "plus")
                     .font(.system(size: 16, weight: .black))
                     .foregroundStyle(.white)
@@ -63,15 +63,15 @@ struct ActivityView: View {
         HStack(spacing: 6) {
             ForEach(ActivityFilter.allCases, id: \.self) { f in
                 Button {
-                    filter = f
+                    self.filter = f
                 } label: {
                     Text(f.rawValue)
                         .font(.inter(11, weight: .black))
                         .tracking(1)
-                        .foregroundStyle(filter == f ? Color.nobleBlack : Color.white)
+                        .foregroundStyle(self.filter == f ? Color.nobleBlack : Color.white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(Capsule().fill(filter == f ? Color.white : Color.nobleSurface))
+                        .background(Capsule().fill(self.filter == f ? Color.white : Color.nobleSurface))
                 }
                 .buttonStyle(.plain)
             }
@@ -97,7 +97,7 @@ struct ActivityView: View {
                     .font(.inter(13, weight: .black))
                     .foregroundStyle(Color.nobleBlack)
                 Button {
-                    onOpenPortfolio()
+                    self.onOpenPortfolio()
                 } label: {
                     HStack(spacing: 4) {
                         Text("VIEW PORTFOLIO")
@@ -123,8 +123,8 @@ struct ActivityView: View {
 
     private var list: some View {
         VStack(spacing: 0) {
-            ForEach(events) { e in
-                row(e)
+            ForEach(self.events) { e in
+                self.row(e)
                 Rectangle().fill(Color.nobleBorder).frame(height: 1)
             }
         }
@@ -138,8 +138,8 @@ struct ActivityView: View {
                     Text("@\(e.user) ")
                         .foregroundStyle(e.accent.color)
                         .font(.inter(13, weight: .black))
-                    +
-                    Text(e.text)
+                        +
+                        Text(e.text)
                         .foregroundStyle(.white)
                         .font(.inter(13))
                 )
@@ -156,14 +156,14 @@ struct ActivityView: View {
                 }
             }
             Spacer()
-            typeMarker(e)
+            self.typeMarker(e)
         }
         .padding(.vertical, 14)
         .padding(.horizontal, 4)
     }
 
     private func typeMarker(_ e: ActivityEvent) -> some View {
-        Text(symbolFor(e.kind))
+        Text(self.symbolFor(e.kind))
             .font(.system(size: 12, weight: .black, design: .monospaced))
             .foregroundStyle(e.accent.color)
             .frame(width: 28, height: 28)
@@ -176,12 +176,12 @@ struct ActivityView: View {
 
     private func symbolFor(_ k: ActivityKind) -> String {
         switch k {
-        case .bid:       "$"
-        case .watch:     "👁"
-        case .sale:      "✓"
-        case .react:     "♥"
-        case .follow:    "+"
-        case .comment:   "\""
+        case .bid: "$"
+        case .watch: "👁"
+        case .sale: "✓"
+        case .react: "♥"
+        case .follow: "+"
+        case .comment: "\""
         case .milestone: "★"
         }
     }

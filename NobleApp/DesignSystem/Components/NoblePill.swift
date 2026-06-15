@@ -20,38 +20,38 @@ struct NoblePill: View {
     }
 
     var body: some View {
-        Text(text)
-            .font(.inter(size, weight: .black))
+        Text(self.text)
+            .font(.inter(self.size, weight: .black))
             .tracking(1.5)
             .textCase(.uppercase)
-            .foregroundStyle(foreground)
+            .foregroundStyle(self.foreground)
             .padding(.horizontal, Spacing.s)
             .padding(.vertical, 4)
-            .background(background)
-            .overlay(border)
+            .background(self.background)
+            .overlay(self.border)
             .clipShape(Capsule())
     }
 
     private var foreground: Color {
-        switch style {
+        switch self.style {
         case .filledOrange, .filledYellow, .filledGreen: .nobleBlack
         case .filledLive, .outlined: .white
         }
     }
 
     private var background: Color {
-        switch style {
+        switch self.style {
         case .filledOrange: .nobleOrange
         case .filledYellow: .nobleYellow
-        case .filledGreen:  .nobleSuccess
-        case .filledLive:   .nobleLive
-        case .outlined:     .clear
+        case .filledGreen: .nobleSuccess
+        case .filledLive: .nobleLive
+        case .outlined: .clear
         }
     }
 
     @ViewBuilder
     private var border: some View {
-        if style == .outlined {
+        if self.style == .outlined {
             Capsule().strokeBorder(Color.white, lineWidth: 1)
         }
     }

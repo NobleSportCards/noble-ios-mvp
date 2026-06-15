@@ -19,13 +19,13 @@ struct DisplayText: View {
     }
 
     var body: some View {
-        Text(text)
-            .font(.druk(size))
+        Text(self.text)
+            .font(.druk(self.size))
             .tracking(-1)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             .fixedSize(horizontal: false, vertical: true)
-            .foregroundStyle(color)
+            .foregroundStyle(self.color)
     }
 }
 

@@ -11,13 +11,13 @@ struct FeedView: View {
         ScrollView {
             LazyVStack(spacing: Spacing.xxl) {
                 VStack(spacing: Spacing.l) {
-                    topBar
+                    self.topBar
                     StoriesRail()
                 }
 
-                ForEach(posts) { post in
+                ForEach(self.posts) { post in
                     FeedItemView(post: post) {
-                        showCardDetail = card(for: post)
+                        self.showCardDetail = self.card(for: post)
                     }
                 }
             }
@@ -26,7 +26,7 @@ struct FeedView: View {
         .scrollIndicators(.hidden)
         .scrollEdgeEffectStyle(.soft, for: .top)
         .background(Color.nobleBlack.ignoresSafeArea())
-        .sheet(item: $showCardDetail) { card in
+        .sheet(item: self.$showCardDetail) { card in
             NavigationStack {
                 CardDetailView(card: card)
             }
@@ -42,7 +42,7 @@ struct FeedView: View {
             Spacer()
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                onAddCard()
+                self.onAddCard()
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 18, weight: .black))

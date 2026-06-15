@@ -3,7 +3,7 @@ import SwiftUI
 struct Avatar: View {
     let size: CGFloat
     let hue: Double
-    var ring: Color? = nil
+    var ring: Color?
 
     init(size: CGFloat = 28, hue: Double = 0, ring: Color? = nil) {
         self.size = size
@@ -23,12 +23,12 @@ struct Avatar: View {
                         Color(hex: 0xFF4F1F)
                     ],
                     center: .center,
-                    angle: .degrees(hue)
+                    angle: .degrees(self.hue)
                 )
             )
-            .frame(width: size, height: size)
+            .frame(width: self.size, height: self.size)
             .overlay(
-                Circle().strokeBorder(ring ?? .clear, lineWidth: ring == nil ? 0 : 2)
+                Circle().strokeBorder(self.ring ?? .clear, lineWidth: self.ring == nil ? 0 : 2)
             )
     }
 }

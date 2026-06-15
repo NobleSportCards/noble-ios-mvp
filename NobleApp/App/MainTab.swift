@@ -5,19 +5,19 @@ enum MainTab: Hashable {
 
     var title: String {
         switch self {
-        case .home:     "Home"
-        case .market:   "Market"
+        case .home: "Home"
+        case .market: "Market"
         case .activity: "Activity"
-        case .profile:  "Profile"
+        case .profile: "Profile"
         }
     }
 
     var systemImage: String {
         switch self {
-        case .home:     "house"
-        case .market:   "bag"
+        case .home: "house"
+        case .market: "bag"
         case .activity: "bell"
-        case .profile:  "person"
+        case .profile: "person"
         }
     }
 }

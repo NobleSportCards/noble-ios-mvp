@@ -1,57 +1,85 @@
 import SwiftUI
 import UIKit
 
+/// Free-photo capture: frame the card inside the guide and tap the shutter
+/// (front, then back). No live detection/gates/auto-shutter — all precision
+/// happens in the automatic post-processing pipeline. The 3D is always
+/// rendered in a toploader, so there is no holder picker.
 struct CameraView: View {
-    enum CaptureMode { case photo, video3D }
-
-    let onCaptured: (CardMock) -> Void
+    let onCaptured: (CaptureResult) -> Void
     let onDismiss: () -> Void
 
     @State private var controller = CameraController()
-    @State private var mode: CaptureMode = .video3D
-    @State private var isRecording = false
-    @State private var isCapturing = false
-    @State private var recordingSeconds: Int = 0
-    @State private var recordingProgress: Double = 0
-    @State private var recordingTask: Task<Void, Never>?
-    @State private var captureError: String?
+    @State private var flow = CaptureFlowViewModel()
 
     var body: some View {
         ZStack {
-            if controller.permissionStatus == .authorized {
-                CameraPreview(session: controller.session)
+            if self.controller.permissionStatus == .authorized {
+                CameraPreview(session: self.controller.session)
                     .ignoresSafeArea()
+                self.framingGuide
             } else {
                 Color.nobleBlack.ignoresSafeArea()
-                permissionPrompt
+                self.permissionPrompt
             }
 
             VStack(spacing: 0) {
-                topBar
-                topTipPill
+                self.topBar
+                self.hintPill
                 Spacer()
-                guideFrame
-                Spacer()
-                captureControls
+                self.shutterButton
+                    .padding(.bottom, Spacing.xxl)
             }
             .padding(.horizontal, Spacing.xl)
-            .padding(.bottom, Spacing.xxl)
+
+            if self.flow.phase == .flipPrompt {
+                self.flipPromptOverlay
+            }
+
+            if self.flow.phase == .preparing {
+                self.preparingOverlay
+            }
+
+            if self.flow.phase == .adjustFront, let still = flow.frontStill {
+                CornerAdjustView(
+                    image: still, autoCorners: self.flow.frontAutoQuad, side: "FRONT",
+                    onConfirm: { self.flow.confirmFront($0) }, onCancel: { self.flow.resetFlow() }
+                )
+                .transition(.opacity)
+            }
+
+            if self.flow.phase == .adjustBack, let still = flow.backStill {
+                CornerAdjustView(
+                    image: still, autoCorners: self.flow.backAutoQuad, side: "BACK",
+                    onConfirm: { self.flow.confirmBack($0) }, onCancel: { self.flow.resetFlow() }
+                )
+                .transition(.opacity)
+            }
         }
-        .task { await controller.requestPermissionAndStart() }
+        .animation(.smooth(duration: 0.25), value: self.flow.phase)
+        .task {
+            await self.controller.requestPermissionAndStart()
+            self.flow.attach(to: self.controller)
+        }
+        .onChange(of: self.flow.result?.id) { _, newID in
+            if newID != nil, let result = flow.result {
+                self.onCaptured(result)
+            }
+        }
         .onDisappear {
-            recordingTask?.cancel()
-            controller.stop()
+            self.flow.detach()
+            self.controller.stop()
         }
         .alert(
             "Capture Failed",
             isPresented: .init(
-                get: { captureError != nil },
-                set: { if !$0 { captureError = nil } }
+                get: { self.flow.captureError != nil },
+                set: { if !$0 { self.flow.captureError = nil } }
             ),
             actions: {
-                Button("OK", role: .cancel) { captureError = nil }
+                Button("OK", role: .cancel) { self.flow.captureError = nil }
             },
-            message: { Text(captureError ?? "") }
+            message: { Text(self.flow.captureError ?? "") }
         )
     }
 
@@ -59,7 +87,7 @@ struct CameraView: View {
 
     @ViewBuilder
     private var permissionPrompt: some View {
-        if controller.permissionStatus == .denied {
+        if self.controller.permissionStatus == .denied {
             VStack(spacing: Spacing.l) {
                 Image(systemName: "camera.fill")
                     .font(.system(size: 64, weight: .bold))
@@ -76,13 +104,13 @@ struct CameraView: View {
 
     private var topBar: some View {
         HStack {
-            Button(action: onDismiss) {
+            Button(action: self.onDismiss) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 22, weight: .black))
                     .foregroundStyle(.white)
             }
             Spacer()
-            DisplayText("CAPTURE", size: 18)
+            DisplayText(self.flow.side == .front ? "SCAN · FRONT" : "SCAN · BACK", size: 18)
             Spacer()
             Image(systemName: "questionmark.circle")
                 .font(.system(size: 22, weight: .regular))
@@ -91,273 +119,140 @@ struct CameraView: View {
         .padding(.top, Spacing.s)
     }
 
-    private var topTipPill: some View {
-        EyebrowText("FLAT SURFACE · EVEN LIGHTING", color: .nobleOrange)
-            .padding(.horizontal, Spacing.m)
-            .padding(.vertical, 6)
-            .background(Color.nobleBlack.opacity(0.7))
-            .clipShape(Capsule())
-            .padding(.top, Spacing.l)
-    }
-
-    // MARK: — Guide
-
-    private var guideFrame: some View {
-        ZStack {
-            Rectangle()
-                .strokeBorder(
-                    isRecording ? Color.nobleYellow : Color.nobleOrange,
-                    lineWidth: 2
-                )
-                .frame(width: 280, height: 400)
-
-            if isRecording {
-                arcProgress
-            }
-        }
-    }
-
-    private var arcProgress: some View {
-        Circle()
-            .trim(from: 0, to: recordingProgress)
-            .stroke(Color.nobleYellow, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-            .rotationEffect(.degrees(-90))
-            .frame(width: 340, height: 340)
-            .animation(.linear(duration: 0.1), value: recordingProgress)
-    }
-
-    // MARK: — Controls
-
-    @ViewBuilder
-    private var captureControls: some View {
-        if isRecording {
-            recordingHUD
-        } else {
-            VStack(spacing: Spacing.l) {
-                modeToggle
-                captureButton
-                videoTipPill
-            }
-        }
-    }
-
-    private var modeToggle: some View {
-        HStack(spacing: 0) {
-            modePill("PHOTO", isSelected: mode == .photo) { mode = .photo }
-            modePill("VIDEO (3D)", isSelected: mode == .video3D) { mode = .video3D }
-        }
-        .padding(4)
-        .background(Color.nobleBlack.opacity(0.6))
+    private var hintPill: some View {
+        EyebrowText(
+            self.flow.phase == .capturing ? "CAPTURING…" : "CENTER THE CARD · TAP TO CAPTURE",
+            color: .white
+        )
+        .padding(.horizontal, Spacing.m)
+        .padding(.vertical, 6)
+        .background(Color.nobleBlack.opacity(0.7))
         .clipShape(Capsule())
+        .padding(.top, Spacing.l)
+        .animation(.easeInOut(duration: 0.2), value: self.flow.phase)
     }
 
-    private func modePill(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.inter(13, weight: .black))
-                .tracking(1.5)
-                .foregroundStyle(isSelected ? Color.nobleBlack : .white)
-                .padding(.horizontal, Spacing.l)
-                .padding(.vertical, Spacing.s)
-                .background(isSelected ? Color.nobleOrange : Color.clear)
-                .clipShape(Capsule())
+    // MARK: — Framing guide (static, non-blocking)
+
+    private var framingGuide: some View {
+        GeometryReader { geo in
+            // Card aspect 2.5:3.5 ≈ 0.714; fit ~80% width, clamp to height.
+            let cardAspect: CGFloat = 2.5 / 3.5
+            let w = min(geo.size.width * 0.82, geo.size.height * 0.6 * cardAspect)
+            let h = w / cardAspect
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(
+                    Color.white.opacity(0.85),
+                    style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [12, 9])
+                )
+                .frame(width: w, height: h)
+                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                .shadow(color: .black.opacity(0.35), radius: 8)
         }
-        .buttonStyle(.plain)
+        .allowsHitTesting(false)
+        .ignoresSafeArea()
     }
 
-    private var captureButton: some View {
+    // MARK: — Shutter
+
+    private var shutterButton: some View {
         Button {
             UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-            if mode == .video3D {
-                startRecording()
-            } else {
-                completeCapture()
-            }
+            self.flow.captureManually()
         } label: {
             ZStack {
                 Circle()
-                    .strokeBorder(Color.nobleOrange, lineWidth: 4)
+                    .strokeBorder(.white, lineWidth: 4)
                     .frame(width: 88, height: 88)
                 Circle()
                     .fill(.white)
                     .frame(width: 72, height: 72)
+                if self.flow.phase == .capturing {
+                    ProgressView()
+                        .tint(Color.nobleBlack)
+                }
             }
         }
         .buttonStyle(.plain)
+        .disabled(self.flow.phase == .capturing)
     }
 
-    private var videoTipPill: some View {
-        EyebrowText("VIDEO = BEST 3D", color: .nobleBlack)
-            .padding(.horizontal, Spacing.m)
-            .padding(.vertical, 6)
-            .background(Color.nobleYellow)
-            .clipShape(Capsule())
+    // MARK: — Preparing (detecting edges)
+
+    private var preparingOverlay: some View {
+        ZStack {
+            Color.nobleBlack.opacity(0.92).ignoresSafeArea()
+            VStack(spacing: Spacing.l) {
+                ProgressView().tint(Color.nobleOrange).scaleEffect(1.4)
+                EyebrowText("DETECTING EDGES…", color: .nobleMuted)
+            }
+        }
+        .transition(.opacity)
     }
 
-    // MARK: — Recording HUD
+    // MARK: — Flip prompt
 
-    private var recordingHUD: some View {
-        VStack(spacing: Spacing.l) {
-            HStack(spacing: Spacing.s) {
-                NoblePill("✓ LIGHTING", style: .filledGreen, size: 9)
-                NoblePill("✓ FOCUS", style: .filledGreen, size: 9)
-            }
+    private var flipPromptOverlay: some View {
+        ZStack {
+            Color.nobleBlack.opacity(0.88).ignoresSafeArea()
 
-            HStack(spacing: Spacing.s) {
-                Circle()
-                    .fill(Color.nobleOrange)
-                    .frame(width: 12, height: 12)
-                    .opacity(recordingSeconds.isMultiple(of: 2) ? 1 : 0.3)
-                Text(timeString)
-                    .font(.druk(36))
-                    .foregroundStyle(.white)
-            }
+            VStack(spacing: Spacing.xl) {
+                if let preview = flow.frontPreview {
+                    Image(uiImage: preview)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 150, height: 210)
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.card))
+                        .rotation3DEffect(.degrees(12), axis: (x: 0, y: 1, z: 0))
+                        .shadow(color: Color.nobleOrange.opacity(0.4), radius: 30)
+                }
 
-            Button {
-                completeCapture()
-            } label: {
-                ZStack {
-                    Capsule()
-                        .fill(Color.nobleLive)
-                        .frame(width: 100, height: 56)
-                    HStack(spacing: 8) {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 18, weight: .black))
-                        Text("STOP")
-                            .font(.inter(14, weight: .black))
+                VStack(alignment: .center, spacing: -8) {
+                    DisplayText("FRONT", size: 48, color: .nobleSuccess)
+                    DisplayText("CAPTURED", size: 48)
+                }
+
+                EyebrowText("NOW FLIP THE CARD", color: .nobleOrange)
+
+                VStack(spacing: Spacing.m) {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        self.flow.startBackCapture()
+                    } label: {
+                        Text("SCAN THE BACK")
+                            .font(.inter(15, weight: .black))
                             .tracking(1.5)
+                            .foregroundStyle(Color.nobleBlack)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, Spacing.l)
+                            .background(Color.nobleOrange)
+                            .clipShape(Capsule())
                     }
-                    .foregroundStyle(.white)
+                    .buttonStyle(.plain)
+
+                    Button {
+                        self.flow.skipBack()
+                    } label: {
+                        Text("Skip — front only")
+                            .font(.inter(14, weight: .bold))
+                            .underline()
+                            .foregroundStyle(Color.nobleMuted)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        self.flow.resetFlow()
+                    } label: {
+                        Text("Retake front")
+                            .font(.inter(13, weight: .medium))
+                            .foregroundStyle(Color.nobleMuted.opacity(0.7))
+                    }
+                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, Spacing.xxl)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, Spacing.xl)
         }
-    }
-
-    private var timeString: String {
-        String(format: "0:%02d / 0:05", recordingSeconds)
-    }
-
-    // MARK: — Logic
-
-    private func startRecording() {
-        isRecording = true
-        recordingSeconds = 0
-        recordingProgress = 0
-        recordingTask?.cancel()
-        recordingTask = Task {
-            for second in 1...5 {
-                try? await Task.sleep(for: .seconds(1))
-                if Task.isCancelled { return }
-                recordingSeconds = second
-                recordingProgress = Double(second) / 5.0
-                if second == 5 {
-                    completeCapture()
-                }
-            }
-        }
-    }
-
-    private func completeCapture() {
-        recordingTask?.cancel()
-        isRecording = false
-
-        guard !isCapturing else { return }
-
-        Task { await performCapture() }
-    }
-
-    @MainActor
-    private func performCapture() async {
-        isCapturing = true
-        defer { isCapturing = false }
-
-        let ctrl: CameraController = controller
-        do {
-            let image = try await ctrl.capturePhoto()
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            let card = makeCapturedCard(from: image)
-            onCaptured(card)
-        } catch {
-            UINotificationFeedbackGenerator().notificationOccurred(.error)
-            captureError = error.localizedDescription
-        }
-    }
-
-    private func makeCapturedCard(from image: UIImage) -> CardMock {
-        let cropped = image.croppedToAspect(width: 5, height: 7)
-        let jpeg = cropped.jpegData(compressionQuality: 0.88) ?? Data()
-
-        let now = Date()
-        let year = Calendar.current.component(.year, from: now)
-        let market = MockDataProvider.makeMarket(
-            currentValue: 1_200,
-            trend30d: 0.0,
-            grade: "RAW",
-            isVintage: false
-        )
-
-        return CardMock(
-            title: "Your Live Capture",
-            year: year,
-            brand: "Live Capture",
-            playerName: "YOUR CARD",
-            cardNumber: "—",
-            position: "—",
-            team: "Captured Just Now",
-            teamColorPrimary: 0xFF4F1F,
-            teamColorSecondary: 0xFFB800,
-            grade: nil,
-            sport: "Capture",
-            style: .chrome,
-            isRookie: false,
-            estimatedValue: 1_200,
-            trend30d: 0,
-            hasSplat: true,
-            ownerHandle: "@cardking",
-            note: "Captured live in Noble — first 3D scan from your collection.",
-            imageAssetName: nil,
-            capturedImageData: jpeg,
-            market: market
-        )
-    }
-}
-
-private extension UIImage {
-    func croppedToAspect(width: CGFloat, height: CGFloat) -> UIImage {
-        let target = width / height
-        let current = size.width / size.height
-
-        guard abs(current - target) > 0.01 else { return self }
-
-        let cropRect: CGRect
-        if current > target {
-            let newW = size.height * target
-            cropRect = CGRect(
-                x: (size.width - newW) / 2,
-                y: 0,
-                width: newW,
-                height: size.height
-            )
-        } else {
-            let newH = size.width / target
-            cropRect = CGRect(
-                x: 0,
-                y: (size.height - newH) / 2,
-                width: size.width,
-                height: newH
-            )
-        }
-
-        let scale = self.scale
-        let pixelRect = CGRect(
-            x: cropRect.origin.x * scale,
-            y: cropRect.origin.y * scale,
-            width: cropRect.width * scale,
-            height: cropRect.height * scale
-        )
-
-        guard let cg = cgImage?.cropping(to: pixelRect) else { return self }
-        return UIImage(cgImage: cg, scale: scale, orientation: imageOrientation)
+        .transition(.opacity)
     }
 }

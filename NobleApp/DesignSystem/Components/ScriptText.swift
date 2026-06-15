@@ -19,10 +19,10 @@ struct ScriptText: View {
     }
 
     var body: some View {
-        Text(text)
-            .font(.caveat(size))
-            .foregroundStyle(color)
-            .rotationEffect(.degrees(rotation))
+        Text(self.text)
+            .font(.caveat(self.size))
+            .foregroundStyle(self.color)
+            .rotationEffect(.degrees(self.rotation))
     }
 }
 

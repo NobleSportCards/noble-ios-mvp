@@ -13,7 +13,7 @@ struct ShimmerEffect: ViewModifier {
                                 colors: [
                                     .clear,
                                     Color.nobleYellow.opacity(0.55),
-                                    .clear,
+                                    .clear
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -21,14 +21,14 @@ struct ShimmerEffect: ViewModifier {
                         )
                         .frame(width: geometry.size.width * 0.6, height: geometry.size.height * 1.6)
                         .rotationEffect(.degrees(-22))
-                        .offset(x: geometry.size.width * phase)
+                        .offset(x: geometry.size.width * self.phase)
                         .blendMode(.plusLighter)
                 }
             }
             .clipped()
             .onAppear {
                 withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) {
-                    phase = 1.4
+                    self.phase = 1.4
                 }
             }
     }

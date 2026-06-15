@@ -28,42 +28,42 @@ struct NobleButton: View {
     var body: some View {
         Button {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            action()
+            self.action()
         } label: {
-            Text(title)
+            Text(self.title)
                 .font(.inter(16, weight: .black))
                 .tracking(0.5)
                 .textCase(.uppercase)
-                .foregroundStyle(foreground)
-                .frame(maxWidth: fullWidth ? .infinity : nil)
+                .foregroundStyle(self.foreground)
+                .frame(maxWidth: self.fullWidth ? .infinity : nil)
                 .padding(.vertical, Spacing.l)
                 .padding(.horizontal, Spacing.xl)
-                .background(background)
-                .overlay(border)
+                .background(self.background)
+                .overlay(self.border)
                 .clipShape(RoundedRectangle(cornerRadius: Radius.sharp))
         }
         .buttonStyle(NoblePressedStyle())
     }
 
     private var foreground: Color {
-        switch style {
-        case .primaryOrange:     .nobleBlack
-        case .primaryBlack:      .white
+        switch self.style {
+        case .primaryOrange: .nobleBlack
+        case .primaryBlack: .white
         case .secondaryOutlined: .nobleOrange
         }
     }
 
     private var background: Color {
-        switch style {
-        case .primaryOrange:     .nobleOrange
-        case .primaryBlack:      .nobleBlack
+        switch self.style {
+        case .primaryOrange: .nobleOrange
+        case .primaryBlack: .nobleBlack
         case .secondaryOutlined: .clear
         }
     }
 
     @ViewBuilder
     private var border: some View {
-        if style == .secondaryOutlined {
+        if self.style == .secondaryOutlined {
             RoundedRectangle(cornerRadius: Radius.sharp)
                 .strokeBorder(Color.nobleOrange, lineWidth: 2)
         }

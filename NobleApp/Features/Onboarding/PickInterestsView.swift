@@ -9,14 +9,14 @@ private struct InterestCategory: Identifiable, Hashable {
     let icon: String
 
     static let all: [InterestCategory] = [
-        .init(id: "nba",     label: "NBA",     bgColor: .nobleOrange, textColor: .nobleBlack,  icon: "basketball.fill"),
-        .init(id: "nfl",     label: "NFL",     bgColor: .nobleBlack,  textColor: .nobleOrange, icon: "football.fill"),
-        .init(id: "mlb",     label: "MLB",     bgColor: .nobleYellow, textColor: .nobleBlack,  icon: "baseball.fill"),
-        .init(id: "nhl",     label: "NHL",     bgColor: .nobleBlack,  textColor: .white,       icon: "hockey.puck.fill"),
-        .init(id: "pokemon", label: "POKÉMON", bgColor: .nobleOrange, textColor: .nobleBlack,  icon: "bolt.fill"),
-        .init(id: "magic",   label: "MAGIC",   bgColor: .nobleBlack,  textColor: .nobleYellow, icon: "wand.and.stars"),
-        .init(id: "f1",      label: "F1",      bgColor: .nobleYellow, textColor: .nobleBlack,  icon: "car.fill"),
-        .init(id: "soccer",  label: "SOCCER",  bgColor: .nobleBlack,  textColor: .white,       icon: "soccerball"),
+        .init(id: "nba", label: "NBA", bgColor: .nobleOrange, textColor: .nobleBlack, icon: "basketball.fill"),
+        .init(id: "nfl", label: "NFL", bgColor: .nobleBlack, textColor: .nobleOrange, icon: "football.fill"),
+        .init(id: "mlb", label: "MLB", bgColor: .nobleYellow, textColor: .nobleBlack, icon: "baseball.fill"),
+        .init(id: "nhl", label: "NHL", bgColor: .nobleBlack, textColor: .white, icon: "hockey.puck.fill"),
+        .init(id: "pokemon", label: "POKÉMON", bgColor: .nobleOrange, textColor: .nobleBlack, icon: "bolt.fill"),
+        .init(id: "magic", label: "MAGIC", bgColor: .nobleBlack, textColor: .nobleYellow, icon: "wand.and.stars"),
+        .init(id: "f1", label: "F1", bgColor: .nobleYellow, textColor: .nobleBlack, icon: "car.fill"),
+        .init(id: "soccer", label: "SOCCER", bgColor: .nobleBlack, textColor: .white, icon: "soccerball")
     ]
 }
 
@@ -26,20 +26,22 @@ struct PickInterestsView: View {
 
     private let columns = [
         GridItem(.flexible(), spacing: Spacing.m),
-        GridItem(.flexible(), spacing: Spacing.m),
+        GridItem(.flexible(), spacing: Spacing.m)
     ]
 
-    private var canContinue: Bool { selected.count >= 3 }
+    private var canContinue: Bool {
+        self.selected.count >= 3
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                header
+                self.header
                     .padding(.horizontal, Spacing.xl)
                     .padding(.top, Spacing.xxl)
 
-                LazyVGrid(columns: columns, spacing: Spacing.m) {
-                    ForEach(InterestCategory.all) { tile(for: $0) }
+                LazyVGrid(columns: self.columns, spacing: Spacing.m) {
+                    ForEach(InterestCategory.all) { self.tile(for: $0) }
                 }
                 .padding(.horizontal, Spacing.xl)
                 .padding(.top, Spacing.xl)
@@ -50,7 +52,7 @@ struct PickInterestsView: View {
         .scrollEdgeEffectStyle(.soft, for: .bottom)
         .background(Color.nobleBlack.ignoresSafeArea())
         .overlay(alignment: .bottom) {
-            cta
+            self.cta
                 .padding(.horizontal, Spacing.xl)
                 .padding(.bottom, Spacing.s)
         }
@@ -74,10 +76,10 @@ struct PickInterestsView: View {
     }
 
     private func tile(for category: InterestCategory) -> some View {
-        let isSelected = selected.contains(category.id)
+        let isSelected = self.selected.contains(category.id)
 
         return Button {
-            toggle(category)
+            self.toggle(category)
         } label: {
             ZStack {
                 category.bgColor
@@ -92,7 +94,7 @@ struct PickInterestsView: View {
                 }
 
                 if isSelected {
-                    selectionMark
+                    self.selectionMark
                 }
             }
             .frame(height: 140)
@@ -125,10 +127,10 @@ struct PickInterestsView: View {
 
     private var cta: some View {
         Button {
-            guard canContinue else { return }
-            onContinue(Array(selected))
+            guard self.canContinue else { return }
+            self.onContinue(Array(self.selected))
         } label: {
-            Text(canContinue ? "CONTINUE →" : "PICK \(3 - selected.count) MORE")
+            Text(self.canContinue ? "CONTINUE →" : "PICK \(3 - self.selected.count) MORE")
                 .font(.inter(15, weight: .black))
                 .tracking(1.5)
                 .textCase(.uppercase)
@@ -137,16 +139,16 @@ struct PickInterestsView: View {
         .buttonStyle(.glassProminent)
         .tint(.nobleOrange)
         .controlSize(.large)
-        .opacity(canContinue ? 1.0 : 0.4)
-        .disabled(!canContinue)
+        .opacity(self.canContinue ? 1.0 : 0.4)
+        .disabled(!self.canContinue)
     }
 
     private func toggle(_ category: InterestCategory) {
         UISelectionFeedbackGenerator().selectionChanged()
-        if selected.contains(category.id) {
-            selected.remove(category.id)
+        if self.selected.contains(category.id) {
+            self.selected.remove(category.id)
         } else {
-            selected.insert(category.id)
+            self.selected.insert(category.id)
         }
     }
 }

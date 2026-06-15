@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 @main
@@ -8,5 +9,6 @@ struct NobleApp: App {
                 .preferredColorScheme(.dark)
                 .statusBarHidden(false)
         }
+        .modelContainer(CardStore.container)
     }
 }

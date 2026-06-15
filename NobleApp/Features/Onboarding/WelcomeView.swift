@@ -15,12 +15,12 @@ struct WelcomeView: View {
             .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                topBar
+                self.topBar
                 Spacer(minLength: 0)
-                heroHeadline
-                subhead
+                self.heroHeadline
+                self.subhead
                 Spacer(minLength: 0)
-                ctaStack
+                self.ctaStack
             }
         }
     }
@@ -64,10 +64,10 @@ struct WelcomeView: View {
                 "GET STARTED →",
                 style: .primaryBlack,
                 fullWidth: true,
-                action: onContinue
+                action: self.onContinue
             )
 
-            Button(action: onSignIn) {
+            Button(action: self.onSignIn) {
                 Text("I already have an account")
                     .font(.inter(15, weight: .bold))
                     .underline()

@@ -9,11 +9,11 @@ struct SignInView: View {
             Color.nobleBlack.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                topMark
+                self.topMark
                 Spacer().frame(height: Spacing.hero)
-                heroHeadline
+                self.heroHeadline
                 Spacer()
-                authStack
+                self.authStack
             }
         }
     }
@@ -40,7 +40,7 @@ struct SignInView: View {
             SignInWithAppleButton(.signIn) { request in
                 request.requestedScopes = [.fullName, .email]
             } onCompletion: { result in
-                handleAppleSignIn(result)
+                self.handleAppleSignIn(result)
             }
             .signInWithAppleButtonStyle(.white)
             .frame(height: 56)
@@ -51,11 +51,11 @@ struct SignInView: View {
                 style: .secondaryOutlined,
                 fullWidth: true
             ) {
-                onSignedIn()
+                self.onSignedIn()
             }
 
             Button {
-                onSignedIn()
+                self.onSignedIn()
             } label: {
                 Text("Continue with email →")
                     .font(.inter(14, weight: .medium))
@@ -70,8 +70,8 @@ struct SignInView: View {
     private func handleAppleSignIn(_ result: Result<ASAuthorization, Error>) {
         switch result {
         case .success:
-            onSignedIn()
-        case let .failure(error):
+            self.onSignedIn()
+        case .failure(let error):
             print("Apple sign-in failed: \(error.localizedDescription)")
         }
     }

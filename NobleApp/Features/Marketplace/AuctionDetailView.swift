@@ -6,7 +6,7 @@ struct AuctionDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var showBidDrawer = false
-    @State private var bidAmount: Decimal = 25_000
+    @State private var bidAmount: Decimal = 25000
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -14,25 +14,25 @@ struct AuctionDetailView: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    hero
-                    metaBlock
-                    currentBidBlock
-                    bidHistorySection
-                    recentlySoldSection
-                    commentsSection
+                    self.hero
+                    self.metaBlock
+                    self.currentBidBlock
+                    self.bidHistorySection
+                    self.recentlySoldSection
+                    self.commentsSection
                     Spacer().frame(height: 120)
                 }
             }
             .scrollIndicators(.hidden)
 
-            stickyBidCTA
+            self.stickyBidCTA
         }
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $showBidDrawer) {
+        .sheet(isPresented: self.$showBidDrawer) {
             BidDrawerSheet(
-                listing: listing,
-                bidAmount: $bidAmount,
-                onConfirm: { showBidDrawer = false }
+                listing: self.listing,
+                bidAmount: self.$bidAmount,
+                onConfirm: { self.showBidDrawer = false }
             )
             .presentationDetents([.height(540)])
             .presentationBackground(Color.nobleBlack)
@@ -51,15 +51,15 @@ struct AuctionDetailView: View {
             HalftonePattern(dotSize: 1.2, spacing: 6, color: Color.nobleOrange.opacity(0.08))
 
             VStack {
-                heroToolbar
+                self.heroToolbar
                     .padding(.horizontal, Spacing.l)
 
-                SportsCardView(card: listing.card)
+                SportsCardView(card: self.listing.card)
                     .frame(width: 220)
                     .padding(.top, 24)
                     .padding(.bottom, 30)
 
-                watchingStrip
+                self.watchingStrip
                     .padding(.horizontal, Spacing.l)
                     .padding(.bottom, 12)
             }
@@ -69,7 +69,7 @@ struct AuctionDetailView: View {
 
     private var heroToolbar: some View {
         HStack {
-            Button { dismiss() } label: {
+            Button { self.dismiss() } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 16, weight: .black))
                     .foregroundStyle(.white)
@@ -83,8 +83,8 @@ struct AuctionDetailView: View {
             .buttonStyle(.plain)
             Spacer()
             HStack(spacing: 8) {
-                circleIcon("heart.fill", tint: .nobleOrange)
-                circleIcon("square.and.arrow.up", tint: .white)
+                self.circleIcon("heart.fill", tint: .nobleOrange)
+                self.circleIcon("square.and.arrow.up", tint: .white)
             }
         }
     }
@@ -113,7 +113,7 @@ struct AuctionDetailView: View {
                 .foregroundStyle(.white)
                 .padding(.leading, 8)
             Spacer()
-            CountdownChip(initialMs: 47 * 60_000 + 22_000)
+            CountdownChip(initialMs: 47 * 60000 + 22000)
         }
     }
 
@@ -133,7 +133,7 @@ struct AuctionDetailView: View {
             .background(Capsule().fill(Color.nobleOrange))
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(listing.card.title.uppercased())
+                Text(self.listing.card.title.uppercased())
                     .font(.druk(28))
                     .foregroundStyle(.white)
                     .tracking(-0.5)
@@ -141,9 +141,9 @@ struct AuctionDetailView: View {
             }
 
             HStack(spacing: 8) {
-                if let g = listing.card.grade { tagPill(g) }
-                if listing.card.isRookie { tagPill("ROOKIE") }
-                tagPill("POP \(listing.card.market.totalGraded.formatted(.number))", muted: true)
+                if let g = listing.card.grade { self.tagPill(g) }
+                if self.listing.card.isRookie { self.tagPill("ROOKIE") }
+                self.tagPill("POP \(self.listing.card.market.totalGraded.formatted(.number))", muted: true)
             }
         }
         .padding(.horizontal, Spacing.l)
@@ -173,7 +173,7 @@ struct AuctionDetailView: View {
                     .font(.system(size: 10, weight: .black, design: .monospaced))
                     .foregroundStyle(Color.nobleMuted)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(listing.price.nobleCurrency)
+                    Text(self.listing.price.nobleCurrency)
                         .font(.druk(34))
                         .foregroundStyle(.white)
                     Text("+$500")
@@ -187,7 +187,7 @@ struct AuctionDetailView: View {
                     Text("@cardking")
                         .font(.inter(12, weight: .black))
                         .foregroundStyle(Color.nobleOrange)
-                    Text("· \(listing.bids ?? 47) BIDS")
+                    Text("· \(self.listing.bids ?? 47) BIDS")
                         .font(.system(size: 10, weight: .black, design: .monospaced))
                         .foregroundStyle(Color.nobleMuted)
                 }
@@ -224,7 +224,7 @@ struct AuctionDetailView: View {
 
             VStack(spacing: 0) {
                 ForEach(Array(AuctionMockProvider.bidHistory.enumerated()), id: \.element.id) { idx, bid in
-                    bidRow(bid)
+                    self.bidRow(bid)
                     if idx < AuctionMockProvider.bidHistory.count - 1 {
                         Rectangle().fill(Color.nobleBorder).frame(height: 1)
                     }
@@ -295,7 +295,7 @@ struct AuctionDetailView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(AuctionMockProvider.comparableSales) { s in
-                        compCard(s)
+                        self.compCard(s)
                     }
                 }
                 .padding(.horizontal, Spacing.l)
@@ -344,7 +344,7 @@ struct AuctionDetailView: View {
 
             VStack(spacing: 0) {
                 ForEach(Array(AuctionMockProvider.auctionComments.enumerated()), id: \.offset) { idx, c in
-                    commentRow(user: c.user, hue: c.hue, text: c.text, fires: c.fires)
+                    self.commentRow(user: c.user, hue: c.hue, text: c.text, fires: c.fires)
                     if idx < AuctionMockProvider.auctionComments.count - 1 {
                         Rectangle().fill(Color.nobleBorder).frame(height: 1)
                     }
@@ -389,7 +389,7 @@ struct AuctionDetailView: View {
     private var stickyBidCTA: some View {
         VStack {
             Button {
-                showBidDrawer = true
+                self.showBidDrawer = true
             } label: {
                 HStack {
                     HStack(spacing: 10) {
@@ -399,7 +399,7 @@ struct AuctionDetailView: View {
                             .tracking(-0.3)
                     }
                     Spacer()
-                    Text("\(listing.price.nobleCurrency)+")
+                    Text("\(self.listing.price.nobleCurrency)+")
                         .font(.system(size: 14, weight: .black, design: .monospaced))
                 }
                 .foregroundStyle(.white)
@@ -433,7 +433,7 @@ private struct BidDrawerSheet: View {
     @Binding var bidAmount: Decimal
     let onConfirm: () -> Void
 
-    private let quickBids: [Decimal] = [25_000, 26_000, 28_000, 30_000]
+    private let quickBids: [Decimal] = [25000, 26000, 28000, 30000]
 
     private var fee: Decimal {
         let raw = NSDecimalNumber(decimal: bidAmount).doubleValue * 0.12
@@ -453,11 +453,11 @@ private struct BidDrawerSheet: View {
                 .padding(.top, 14)
 
             HStack {
-                Text("MIN BID \(listing.price.nobleCurrency)")
+                Text("MIN BID \(self.listing.price.nobleCurrency)")
                     .font(.system(size: 11, weight: .black, design: .monospaced))
                     .foregroundStyle(Color.nobleMuted)
                 Spacer()
-                CountdownChip(initialMs: 47 * 60_000, urgent: true)
+                CountdownChip(initialMs: 47 * 60000, urgent: true)
             }
             .padding(.top, 4)
 
@@ -465,7 +465,7 @@ private struct BidDrawerSheet: View {
                 Text("$")
                     .font(.druk(28))
                     .foregroundStyle(Color.nobleMuted)
-                Text(formatPlain(bidAmount))
+                Text(self.formatPlain(self.bidAmount))
                     .font(.druk(36))
                     .foregroundStyle(.white)
                     .tracking(-1)
@@ -485,20 +485,20 @@ private struct BidDrawerSheet: View {
             .padding(.top, 16)
 
             HStack(spacing: 8) {
-                ForEach(quickBids, id: \.self) { v in
+                ForEach(self.quickBids, id: \.self) { v in
                     Button {
-                        bidAmount = v
+                        self.bidAmount = v
                     } label: {
                         Text("$\(Int((v as NSDecimalNumber).doubleValue / 1000))K")
                             .font(.system(size: 12, weight: .black, design: .monospaced))
-                            .foregroundStyle(bidAmount == v ? Color.nobleBlack : Color.white)
+                            .foregroundStyle(self.bidAmount == v ? Color.nobleBlack : Color.white)
                             .frame(maxWidth: .infinity)
                             .frame(height: 42)
                             .background(
-                                Capsule().fill(bidAmount == v ? Color.white : .clear)
+                                Capsule().fill(self.bidAmount == v ? Color.white : .clear)
                                     .overlay(
                                         Capsule().strokeBorder(
-                                            bidAmount == v ? Color.white : Color.nobleBorder,
+                                            self.bidAmount == v ? Color.white : Color.nobleBorder,
                                             lineWidth: 1.5
                                         )
                                     )
@@ -510,17 +510,17 @@ private struct BidDrawerSheet: View {
             .padding(.top, 12)
 
             VStack(spacing: 0) {
-                totalRow("Bid", bidAmount.nobleCurrency, highlight: false)
-                totalRow("Buyer fee (12%)", fee.nobleCurrency, highlight: false)
+                self.totalRow("Bid", self.bidAmount.nobleCurrency, highlight: false)
+                self.totalRow("Buyer fee (12%)", self.fee.nobleCurrency, highlight: false)
                 Rectangle().fill(Color.nobleBorder).frame(height: 1).padding(.vertical, 6)
-                totalRow("Total", total.nobleCurrency, highlight: true)
+                self.totalRow("Total", self.total.nobleCurrency, highlight: true)
             }
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 14).fill(Color.nobleSurface))
             .padding(.top, 16)
 
             Button {
-                onConfirm()
+                self.onConfirm()
             } label: {
                 HStack {
                     Text("CONFIRM BID")

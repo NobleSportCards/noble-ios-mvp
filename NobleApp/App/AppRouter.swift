@@ -20,20 +20,20 @@ struct AppRouter: View {
 
     var body: some View {
         ZStack {
-            switch step {
+            switch self.step {
             case .welcome:
                 WelcomeView(
-                    onContinue: { advance(to: .signIn) },
-                    onSignIn: { advance(to: .signIn) }
+                    onContinue: { self.advance(to: .signIn) },
+                    onSignIn: { self.advance(to: .signIn) }
                 )
                 .transition(.opacity)
 
             case .signIn:
-                SignInView(onSignedIn: { advance(to: .interests) })
+                SignInView(onSignedIn: { self.advance(to: .interests) })
                     .transition(.opacity)
 
             case .interests:
-                PickInterestsView { _ in advance(to: .main) }
+                PickInterestsView { _ in self.advance(to: .main) }
                     .transition(.opacity)
 
             case .main:
@@ -41,11 +41,11 @@ struct AppRouter: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.4), value: step)
+        .animation(.easeInOut(duration: 0.4), value: self.step)
     }
 
     private func advance(to next: OnboardingStep) {
-        step = next
+        self.step = next
     }
 }
 

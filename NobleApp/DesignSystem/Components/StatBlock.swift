@@ -18,10 +18,10 @@ struct StatBlock: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                column(item)
+            ForEach(Array(self.items.enumerated()), id: \.offset) { index, item in
+                self.column(item)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if index < items.count - 1 {
+                if index < self.items.count - 1 {
                     Rectangle()
                         .fill(Color.nobleOrange)
                         .frame(width: 1, height: 56)
@@ -45,7 +45,7 @@ struct StatBlock: View {
     StatBlock(items: [
         StatItem("EST. VALUE", "$28,500"),
         StatItem("30-DAY", "▲ 12.4%", color: .nobleSuccess),
-        StatItem("GRADE", "PSA 9"),
+        StatItem("GRADE", "PSA 9")
     ])
     .padding(Spacing.xl)
     .background(Color.nobleBlack)

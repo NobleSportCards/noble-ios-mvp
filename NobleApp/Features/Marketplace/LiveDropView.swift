@@ -15,20 +15,20 @@ struct LiveDropView: View {
             Color.nobleBlack.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                videoStage
+                self.videoStage
                     .frame(height: 466)
 
-                chatStream
+                self.chatStream
                     .frame(maxHeight: .infinity)
 
-                bottomBar
+                self.bottomBar
             }
             .ignoresSafeArea(.container, edges: .bottom)
         }
         .ignoresSafeArea(.keyboard)
-        .onReceive(timer) { _ in
-            chatTick += 1
-            visibleChats = 3 + (chatTick % 4)
+        .onReceive(self.timer) { _ in
+            self.chatTick += 1
+            self.visibleChats = 3 + (self.chatTick % 4)
         }
     }
 
@@ -44,21 +44,21 @@ struct LiveDropView: View {
             HalftonePattern(dotSize: 1.4, spacing: 5, color: Color.nobleOrange.opacity(0.12))
 
             VStack {
-                topBar
+                self.topBar
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
 
-                hostRow
+                self.hostRow
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
 
                 Spacer()
 
-                heroCard
+                self.heroCard
 
                 Spacer()
 
-                nowUpPanel
+                self.nowUpPanel
                     .padding(.horizontal, 16)
                     .padding(.bottom, 14)
             }
@@ -68,7 +68,7 @@ struct LiveDropView: View {
 
     private var topBar: some View {
         HStack {
-            Button(action: onClose) {
+            Button(action: self.onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 16, weight: .black))
                     .foregroundStyle(.white)
@@ -105,7 +105,7 @@ struct LiveDropView: View {
                     .foregroundStyle(Color.nobleMuted)
             }
             Spacer()
-            Button { } label: {
+            Button {} label: {
                 Text("+ FOLLOW")
                     .font(.inter(11, weight: .black))
                     .tracking(1)
@@ -119,7 +119,7 @@ struct LiveDropView: View {
     }
 
     private var heroCard: some View {
-        SportsCardView(card: card)
+        SportsCardView(card: self.card)
             .frame(width: 180)
             .rotationEffect(.degrees(-2))
     }
@@ -147,7 +147,7 @@ struct LiveDropView: View {
                 }
             }
             Spacer()
-            CountdownChip(initialMs: 32_000, urgent: true)
+            CountdownChip(initialMs: 32000, urgent: true)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -170,15 +170,15 @@ struct LiveDropView: View {
         return VStack(alignment: .leading, spacing: 10) {
             Spacer()
             ForEach(visible.reversed(), id: \.id) { msg in
-                chatRow(msg)
-                    .id("\(chatTick)-\(msg.id)")
+                self.chatRow(msg)
+                    .id("\(self.chatTick)-\(msg.id)")
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-        .animation(.easeOut(duration: 0.3), value: chatTick)
+        .animation(.easeOut(duration: 0.3), value: self.chatTick)
     }
 
     private func chatRow(_ m: LiveChatMessage) -> some View {
@@ -188,8 +188,8 @@ struct LiveDropView: View {
                 Text("@\(m.user) ")
                     .foregroundStyle(m.isFire ? Color.nobleOrange : Color.nobleYellow)
                     .font(.inter(13, weight: .black))
-                +
-                Text(m.text)
+                    +
+                    Text(m.text)
                     .foregroundStyle(.white)
                     .font(.inter(13))
             )
@@ -215,7 +215,7 @@ struct LiveDropView: View {
                     .overlay(Capsule().strokeBorder(Color.nobleBorder, lineWidth: 1.5))
             )
 
-            Button { } label: {
+            Button {} label: {
                 Text("BID +$50")
                     .font(.druk(14))
                     .tracking(-0.2)

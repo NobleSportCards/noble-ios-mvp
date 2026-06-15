@@ -11,8 +11,8 @@ struct AsteriskMark: View {
 
     var body: some View {
         AsteriskShape()
-            .fill(color)
-            .frame(width: size, height: size)
+            .fill(self.color)
+            .frame(width: self.size, height: self.size)
     }
 }
 
@@ -26,7 +26,7 @@ struct AsteriskShape: Shape {
         var path = Path()
         let totalVertices = points * 2
 
-        for i in 0..<totalVertices {
+        for i in 0 ..< totalVertices {
             let isOuter = i.isMultiple(of: 2)
             let radius = isOuter ? outerRadius : innerRadius
             let angle = (Double(i) * .pi / Double(points)) - .pi / 2
