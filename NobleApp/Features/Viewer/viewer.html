@@ -3,8 +3,24 @@
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
 <style>
-  html, body { margin: 0; padding: 0; background: #0A0A0A; height: 100%; overflow: hidden; }
-  canvas { display: block; touch-action: none; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #0A0A0A;
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  canvas {
+    display: block;
+    touch-action: none;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
 </style>
 </head>
 <body>
@@ -42,22 +58,39 @@ const hasCutout = frontCutoutURL.length > 0;
 const cornerRFrac = parseFloat('{{CORNER_R}}') || 0;
 
 const canvas = document.getElementById('c');
+document.documentElement.setAttribute('draggable', 'false');
+document.body.setAttribute('draggable', 'false');
+for (const eventName of ['contextmenu', 'selectstart', 'copy', 'cut', 'dragstart']) {
+  document.addEventListener(eventName, (event) => event.preventDefault(), { capture: true });
+}
+
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(window.devicePixelRatio);
+// Cap DPR at 2: high-DPR phones don't need 3x for a single hero mesh, and it
+// protects 60fps under the transmission pass.
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
 // MeshPhysicalMaterial transmission needs sRGB output + tone mapping to look
 // like real acrylic. Without these, the clear-plastic case reads as washed-out
-// alpha rather than refractive glass.
+// alpha rather than refractive glass. Exposure is lifted modestly (1.05 → 1.12)
+// for vividness — most of the "pop" comes from un-dimming the card under the case
+// and a richer env map, so light/cream-bordered cards don't blow out. ACESFilmic
+// still tames foil/holo highlights from clipping. (Device-tunable.)
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMappingExposure = 1.12;
 
 const scene = new THREE.Scene();
 
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
 // Raw cards / caseless holders are shorter than a labeled slab — pull the
 // camera in so the subject fills the viewport similarly in all modes.
-camera.position.set(0, 0, holderType === 'gradedSlab' ? 6.4 : 5.7);
+const initialCameraZ =
+  holderType === 'gradedSlab' ? 6.15 :
+  holderType === 'toploader' ? 5.45 : 5.15;
+camera.position.set(0, 0, initialCameraZ);
+let targetCameraZ = initialCameraZ;
+const minCameraZ = initialCameraZ * 0.42;
+const maxCameraZ = initialCameraZ * 1.75;
 
 // === Lighting ===
 // Studio softbox simulation: an environment map provides the bulk of the
@@ -66,16 +99,27 @@ camera.position.set(0, 0, holderType === 'gradedSlab' ? 6.4 : 5.7);
 // so chamfered edges still catch a defined highlight when rotating.
 function makeProceduralEnvMap() {
   const c = document.createElement('canvas');
-  c.width = 512; c.height = 256;
+  c.width = 1024; c.height = 512;
   const ctx = c.getContext('2d');
 
+  // Brighter studio gradient (mid greys lifted) so reflections add life and the
+  // card's diffuse colour reads richer, without washing the dark backdrop out.
   const sky = ctx.createLinearGradient(0, 0, 0, c.height);
-  sky.addColorStop(0.00, '#070707');
-  sky.addColorStop(0.40, '#202024');
-  sky.addColorStop(0.55, '#262626');
-  sky.addColorStop(1.00, '#040404');
+  sky.addColorStop(0.00, '#0a0a0c');
+  sky.addColorStop(0.40, '#34343c');
+  sky.addColorStop(0.55, '#3c3c44');
+  sky.addColorStop(1.00, '#050506');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, c.width, c.height);
+
+  // A large soft vertical softbox — the bright band that sweeps across real
+  // acrylic and foils as the card tilts.
+  const box = ctx.createLinearGradient(c.width * 0.34, 0, c.width * 0.5, 0);
+  box.addColorStop(0, 'rgba(255,255,255,0)');
+  box.addColorStop(0.5, 'rgba(255,250,242,0.55)');
+  box.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = box;
+  ctx.fillRect(c.width * 0.30, c.height * 0.08, c.width * 0.16, c.height * 0.84);
 
   function spot(x, y, r, color) {
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
@@ -84,8 +128,8 @@ function makeProceduralEnvMap() {
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, c.width, c.height);
   }
-  spot(c.width * 0.28, c.height * 0.32, 70, 'rgba(255, 230, 200, 0.32)');
-  spot(c.width * 0.74, c.height * 0.38, 55, 'rgba(200, 220, 255, 0.22)');
+  spot(c.width * 0.28, c.height * 0.30, 150, 'rgba(255, 232, 204, 0.42)');
+  spot(c.width * 0.74, c.height * 0.38, 120, 'rgba(206, 224, 255, 0.30)');
 
   const tex = new THREE.CanvasTexture(c);
   tex.mapping = THREE.EquirectangularReflectionMapping;
@@ -101,7 +145,7 @@ scene.environment = envMap;
 envEquirect.dispose();
 pmrem.dispose();
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
 
 const key = new THREE.DirectionalLight(0xffffff, 1.4);
 key.position.set(3, 5, 6);
@@ -128,7 +172,7 @@ scene.add(sheen);
 //   caseD   = case thickness; cardD = card/insert stock thickness
 const HOLDERS = {
   raw:        { hasCase: false, cardH: 3.5,  cardD: 0.022 },
-  toploader:  { hasCase: true,  cardH: 3.5,  cardD: 0.030, margin: 0.11, caseD: 0.10, cornerR: 0.04, bevel: 0.010 },
+  toploader:  { hasCase: true,  cardH: 3.5,  cardD: 0.012, margin: 0.14, cornerR: 0.06, paneD: 0.018, gap: 0.05, wallT: 0.07 },
   oneTouch:   { hasCase: true,  cardH: 3.5,  cardD: 0.040, margin: 0.15, caseD: 0.26, cornerR: 0.05, bevel: 0.022 },
   // Slab: the photographed face INCLUDES the label window, so the textured
   // insert fills the case interior (margin is just the case lip).
@@ -148,6 +192,36 @@ function buildRoundedRectShape(w, h, r) {
   s.quadraticCurveTo(-w2, h2, -w2, h2 - r);
   s.lineTo(-w2, -h2 + r);
   s.quadraticCurveTo(-w2, -h2, -w2 + r, -h2);
+  return s;
+}
+
+// Open-top sidewall for the toploader: a SINGLE simple polygon that traces the
+// outer rounded rect on the left / bottom / right, then the inner cavity edge,
+// leaving the TOP open (the slot a card slides into). One contour, no holes, so
+// triangulation is bulletproof; the wall material is DoubleSide so winding is
+// irrelevant. `wallT` is the band thickness; the inner cavity reaches the top
+// edge (the mouth). Outer corners are rounded by `r` (clamped under wallT so the
+// top lip never reverses); the inner-bottom corners stay square (hidden behind
+// the card). Extrude this through the air gap to join the two clear panes.
+function buildOpenTopFrameShape(outerW, outerH, wallT, r) {
+  const W = outerW / 2, H = outerH / 2;
+  const ix = W - wallT;            // inner cavity half-width
+  const iby = -(H - wallT);        // inner cavity bottom (top stays open at +H)
+  const rr = Math.max(0, Math.min(r, wallT * 0.9, W, H));
+  const s = new THREE.Shape();
+  s.moveTo(-W + rr, H);                     // left lip (top edge, just inside TL)
+  s.quadraticCurveTo(-W, H, -W, H - rr);    // TL outer corner
+  s.lineTo(-W, -H + rr);                    // down the left outer wall
+  s.quadraticCurveTo(-W, -H, -W + rr, -H);  // BL outer corner
+  s.lineTo(W - rr, -H);                     // across the bottom outer wall
+  s.quadraticCurveTo(W, -H, W, -H + rr);    // BR outer corner
+  s.lineTo(W, H - rr);                      // up the right outer wall
+  s.quadraticCurveTo(W, H, W - rr, H);      // TR outer corner
+  s.lineTo(ix, H);                          // right lip inward to the cavity edge
+  s.lineTo(ix, iby);                        // down the inner right wall
+  s.lineTo(-ix, iby);                       // across the inner bottom wall
+  s.lineTo(-ix, H);                         // up the inner left wall to the mouth
+  s.closePath();                            // left lip back to the start
   return s;
 }
 
@@ -232,7 +306,12 @@ function loadRealCardTexture(url) {
       url,
       (texture) => {
         texture.colorSpace = THREE.SRGBColorSpace;
-        texture.anisotropy = 16;
+        texture.generateMipmaps = false;
+        texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+        texture.wrapS = THREE.ClampToEdgeWrapping;
+        texture.wrapT = THREE.ClampToEdgeWrapping;
+        texture.anisotropy = 1;
         resolve(texture);
       },
       undefined,
@@ -241,11 +320,68 @@ function loadRealCardTexture(url) {
   });
 }
 
+function configureRealTexture(texture) {
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.anisotropy = 1;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+// Persisted cutout PNGs may carry a few fully transparent pixels around the
+// alpha bbox for antialiasing/defringe safety. The WebGL card geometry must be
+// sized from the visible card, not that gutter; otherwise the side rim becomes a
+// tiny 3D strip outside the physical border and reads as table/background.
+function cropTextureToVisibleAlpha(texture, threshold = 144) {
+  const image = texture?.image;
+  const w = image?.naturalWidth || image?.width || 0;
+  const h = image?.naturalHeight || image?.height || 0;
+  if (!image || w < 2 || h < 2) return texture;
+
+  const source = document.createElement('canvas');
+  source.width = w;
+  source.height = h;
+  const sctx = source.getContext('2d', { willReadFrequently: true });
+  sctx.drawImage(image, 0, 0, w, h);
+
+  const pixels = sctx.getImageData(0, 0, w, h).data;
+  let minX = w, minY = h, maxX = -1, maxY = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const a = pixels[(y * w + x) * 4 + 3];
+      if (a > threshold) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return texture;
+  if (minX <= 0 && minY <= 0 && maxX >= w - 1 && maxY >= h - 1) return texture;
+
+  const cropW = maxX - minX + 1;
+  const cropH = maxY - minY + 1;
+  const canvas = document.createElement('canvas');
+  canvas.width = cropW;
+  canvas.height = cropH;
+  canvas.getContext('2d').drawImage(source, minX, minY, cropW, cropH, 0, 0, cropW, cropH);
+
+  const cropped = configureRealTexture(new THREE.CanvasTexture(canvas));
+  texture.dispose?.();
+  return cropped;
+}
+
 let frontTexture;
 const frontURL = hasCutout ? frontCutoutURL : cardImageURL;
 try {
   if (frontURL && frontURL.length > 0) {
     frontTexture = await loadRealCardTexture(frontURL);
+    if (hasCutout) frontTexture = cropTextureToVisibleAlpha(frontTexture);
   } else {
     frontTexture = makeProceduralCardTexture(cardColor, playerName, cardNumber);
     frontTexture.colorSpace = THREE.SRGBColorSpace;
@@ -264,6 +400,7 @@ let backTexture;
 try {
   if (backURL && backURL.length > 0) {
     backTexture = await loadRealCardTexture(backURL);
+    if (backHasCutout) backTexture = cropTextureToVisibleAlpha(backTexture);
   } else {
     backTexture = makeProceduralBackTexture();
     backTexture.colorSpace = THREE.SRGBColorSpace;
@@ -287,12 +424,11 @@ if (backPreflipped) {
 }
 
 // === Materials ===
-// The card face material = cardstock base modulated by the FINISH preset
-// (S4 foil v1). Finishes use three r160's physically-based iridescence —
-// the thin-film rainbow you see sweep across Prizm/refractor/holo stock
-// as the card tilts (gyro/drag drives it through the env reflections).
+// The captured art itself is rendered faithfully: no tone mapping, no PBR grade
+// baked into the pixels. Holder/plastic can be physical; foil/PBR effects should
+// live in separate overlays so they never "age" or dull the base texture.
 const FINISHES = {
-  base:      { roughness: 0.60, clearcoat: 0.0,  envMapIntensity: 0.35, iridescence: 0.0 },
+  base:      { roughness: 0.58, clearcoat: 0.0,  envMapIntensity: 0.55, iridescence: 0.0 },
   chrome:    { roughness: 0.28, clearcoat: 0.8,  envMapIntensity: 0.95, iridescence: 0.0 },
   prizm:     { roughness: 0.26, clearcoat: 0.85, envMapIntensity: 1.0,  iridescence: 0.35 },
   refractor: { roughness: 0.20, clearcoat: 1.0,  envMapIntensity: 1.1,  iridescence: 0.6 },
@@ -300,53 +436,43 @@ const FINISHES = {
 };
 const finishCfg = FINISHES[finish] || FINISHES.base;
 
-// Raw cards carry their own gloss (no case to supply it); cased cards
-// stay closer to matte underneath the acrylic, but the finish still
-// drives the foil shimmer.
-const frontMaterial = new THREE.MeshPhysicalMaterial({
+// The card keeps (nearly) its full finish even under a case — the clearer
+// acrylic below no longer needs the card pre-dimmed, so colour stays vivid
+// rather than greyed-out through the plastic.
+const frontMaterial = new THREE.MeshBasicMaterial({
   map: frontTexture,
-  metalness: 0.0,
-  roughness: holder.hasCase ? Math.min(0.6, finishCfg.roughness + 0.1) : finishCfg.roughness,
-  clearcoat: holder.hasCase ? finishCfg.clearcoat * 0.5 : Math.max(0.5, finishCfg.clearcoat),
-  clearcoatRoughness: 0.25,
-  envMapIntensity: holder.hasCase ? finishCfg.envMapIntensity * 0.8 : finishCfg.envMapIntensity,
-  iridescence: finishCfg.iridescence,
-  iridescenceIOR: 1.8,
-  iridescenceThicknessRange: [120, 480],
+  toneMapped: false,
 });
 
-const backMaterial = new THREE.MeshPhysicalMaterial({
+const backMaterial = new THREE.MeshBasicMaterial({
   map: backTexture,
-  metalness: 0.0,
-  roughness: 0.55,
-  clearcoat: holder.hasCase ? 0.9 : 0.5,
-  clearcoatRoughness: 0.16,
-  reflectivity: 0.35,
-  envMapIntensity: 0.7,
-  side: THREE.DoubleSide,
+  toneMapped: false,
 });
 
 // Cutout textures carry a transparent background + rounded corners. Use
-// alphaTest WITHOUT transparent=true: an alpha-tested material is treated as
-// OPAQUE, so it (a) stays crisp with no z-sort halos while the card spins and
-// (b) is included in the transmission render target — without this the
-// transmissive acrylic case "sees" nothing behind a transparent card and
-// renders empty/white (the toploader-white bug).
+// alphaTest WITHOUT transparent=true so the card is treated as OPAQUE: it (a)
+// stays crisp with no z-sort halos while it spins and (b) draws first and writes
+// depth, so the transparent toploader panes (depthWrite off, drawn after via
+// renderOrder) layer cleanly in front of and behind it. The plastic no longer
+// uses transmission, so there is no render-target dependency here.
 if (hasCutout) {
   frontMaterial.transparent = false;
-  frontMaterial.alphaTest = 0.5;
+  frontMaterial.alphaTest = 0.55;
 }
 if (backHasCutout) {
   backMaterial.transparent = false;
-  backMaterial.alphaTest = 0.5;
+  backMaterial.alphaTest = 0.55;
 }
 
 // Cream-paper edges so the card reads as real stock from the side.
+// The card's thin side edge. A DARK neutral (real cardstock edge) that barely
+// catches the env — a cream/white edge here was the "white border" the user saw
+// framing the card. Through the clear plastic it now reads as a hairline edge.
 const cardEdgeMaterial = new THREE.MeshStandardMaterial({
-  color: 0xe6dccc,
+  color: 0x141414,
   metalness: 0.0,
-  roughness: 0.95,
-  envMapIntensity: 0.25,
+  roughness: 0.85,
+  envMapIntensity: 0.15,
 });
 
 // === Case (when the holder has one) ===
@@ -394,23 +520,145 @@ function makeSlabSideNormalMap() {
   return tex;
 }
 
+// Soft contact shadow that seats the card in the toploader well. A dark, blurred,
+// card-shaped sprite — drawn with canvas `shadowBlur` (robust in iOS WebGL, unlike
+// `ctx.filter='blur'`). The alpha channel carries the soft shape; the mesh forces
+// the colour to black. Placed just behind the centered card so the opaque card
+// occludes its centre, leaving a soft dark halo in the recess ring = the card's
+// shadow cast onto the back pane.
+function makeContactShadowTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, c.width, c.height);
+  const inset = 34, r = 30;
+  const w = c.width - inset * 2, h = c.height - inset * 2;
+  ctx.shadowColor = 'rgba(0,0,0,0.55)';
+  ctx.shadowBlur = 30;
+  ctx.fillStyle = 'rgba(0,0,0,0.85)';
+  ctx.beginPath();
+  ctx.moveTo(inset + r, inset);
+  ctx.lineTo(inset + w - r, inset);
+  ctx.quadraticCurveTo(inset + w, inset, inset + w, inset + r);
+  ctx.lineTo(inset + w, inset + h - r);
+  ctx.quadraticCurveTo(inset + w, inset + h, inset + w - r, inset + h);
+  ctx.lineTo(inset + r, inset + h);
+  ctx.quadraticCurveTo(inset, inset + h, inset, inset + h - r);
+  ctx.lineTo(inset, inset + r);
+  ctx.quadraticCurveTo(inset, inset, inset + r, inset);
+  ctx.closePath();
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 const cardGroup = new THREE.Group();
 
-// Size geometry from the loaded front texture's true aspect (clamped to
-// sane card-like proportions in case a fallback/procedural texture is in
-// play, where 512/870 ≈ 0.589 keeps the legacy slab look).
+// Size geometry from the loaded front texture's true aspect. The CV crop is now
+// metrically correct (perspective-recovered + snapped), so TRUST it — only a
+// WIDE sanity guard remains to stop a corrupt/procedural texture from exploding
+// the geometry. (Fallback 0.589 keeps the legacy slab look for mocks.)
 const texImage = frontTexture.image;
 const rawAspect = texImage && texImage.width && texImage.height
   ? texImage.width / texImage.height
   : 0.589;
-const texAspect = Math.max(0.5, Math.min(0.9, rawAspect));
+const texAspect = Math.max(0.42, Math.min(1.05, rawAspect));
 
 const cardH = holder.cardH;
 const cardW = cardH * texAspect;
 const caseW = holder.hasCase ? cardW + holder.margin * 2 : 0;
 const caseH = holder.hasCase ? cardH + holder.margin * 2 : 0;
+// Toploader shell geometry (thin clear panes + open-top sidewall). Scoped here
+// so the card placement below can pin against the back pane.
+const paneD = holder.paneD || 0;
+const gap = holder.gap || 0;
 
-if (holder.hasCase) {
+if (holder.hasCase && holderType === 'toploader') {
+  // REAL toploader: two thin clear panes (front + back) covering the whole face,
+  // joined by a 3-sided sidewall with an OPEN TOP — the slot a card slides into.
+  // Total depth gap + 2·paneD ≈ 0.038 (a real toploader is thin, not a brick).
+  // The card (below) sits centered, pinned against the back pane, so all the
+  // clear plastic — and its surface sheen — is in FRONT of the art.
+  //
+  // Plastic is OPACITY-blended, NOT transmission. On the device the cutout
+  // leaves a real transparent margin around the card; a transmissive pane there
+  // has no opaque geometry behind it, so the Metal renderer resolves it to solid
+  // WHITE (the old "white border"). Opacity blending instead lets the dark
+  // backdrop show THROUGH the plastic — a clear toploader, not a white frame.
+  // The glassy read comes from clearcoat sheen + env reflection, not refraction
+  // (imperceptible at a toploader's thickness) — and it's cheaper than a
+  // transmission render target, which matters now that there are three meshes.
+  const paneShape = buildRoundedRectShape(caseW, caseH, holder.cornerR);
+  const paneMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    metalness: 0.0,
+    roughness: 0.08,
+    transparent: true,
+    opacity: 0.12,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    reflectivity: 0.6,
+    envMapIntensity: 0.8,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  // Sidewall: a touch more opacity + env so the thickness and the open-top lip
+  // catch a thin highlight (reads as a real edge), while the inward-facing walls
+  // stay darker → a visible recess around the centered card.
+  const wallMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    metalness: 0.0,
+    roughness: 0.10,
+    transparent: true,
+    opacity: 0.18,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    reflectivity: 0.65,
+    envMapIntensity: 1.05,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const makePane = (z) => {
+    const g = new THREE.ExtrudeGeometry(paneShape, {
+      depth: paneD, bevelEnabled: false, curveSegments: 12,
+    });
+    g.translate(0, 0, z);
+    return new THREE.Mesh(g, paneMaterial);
+  };
+  const backPane = makePane(-(gap / 2 + paneD));
+  const frontPane = makePane(gap / 2);
+  // Sidewall extruded through the air gap, joining the two panes' inner faces.
+  const wallShape = buildOpenTopFrameShape(caseW, caseH, holder.wallT, holder.cornerR);
+  const wallGeom = new THREE.ExtrudeGeometry(wallShape, {
+    depth: gap, bevelEnabled: false, curveSegments: 12,
+  });
+  wallGeom.translate(0, 0, -gap / 2);
+  const wall = new THREE.Mesh(wallGeom, wallMaterial);
+  // Contact shadow: a soft dark card-shaped sprite just behind the centered card.
+  // The opaque card occludes its centre (depth test), so only a soft dark halo
+  // shows in the recess ring — the card reads as resting inside the well, not flat.
+  const shadowMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(cardW * 1.07, cardH * 1.05),
+    new THREE.MeshBasicMaterial({
+      color: 0x000000, map: makeContactShadowTexture(),
+      transparent: true, depthWrite: false, opacity: 0.9,
+    })
+  );
+  shadowMesh.position.z = -0.018; // between the card's back face (-0.006) and back pane (-0.025)
+  shadowMesh.renderOrder = 0.5;
+  // Draw order: opaque card (0) writes depth first, then the contact shadow (0.5),
+  // then back pane, sidewall, and front pane blend over it (and the backdrop in
+  // the margin) front-to-back.
+  backPane.renderOrder = 1;
+  wall.renderOrder = 2;
+  frontPane.renderOrder = 3;
+  cardGroup.add(shadowMesh);
+  cardGroup.add(backPane);
+  cardGroup.add(wall);
+  cardGroup.add(frontPane);
+} else if (holder.hasCase) {
+  // One-touch / graded slab: a solid beveled acrylic block (chunkier by nature).
   const slabShape = buildRoundedRectShape(caseW, caseH, holder.cornerR);
   const slabGeometry = new THREE.ExtrudeGeometry(slabShape, {
     depth: holder.caseD,
@@ -421,28 +669,22 @@ if (holder.hasCase) {
     curveSegments: 16,
   });
   slabGeometry.translate(0, 0, -holder.caseD / 2);
-
-  // Clear acrylic — true refractive transparency (transmission + IOR 1.49),
-  // not alpha blending. Toploaders are thinner/softer PET: slightly more
-  // roughness, less clearcoat.
-  const isToploader = holderType === 'toploader';
   const frameMaterial = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     metalness: 0.0,
-    roughness: isToploader ? 0.12 : 0.05,
-    transmission: 0.95,
-    thickness: Math.min(0.18, holder.caseD * 0.9),
-    ior: isToploader ? 1.40 : 1.49,
+    roughness: 0.05,
+    transmission: 1.0,
+    thickness: 0.06,
+    ior: 1.49,
     attenuationColor: 0xffffff,
-    attenuationDistance: 8.0,
-    clearcoat: isToploader ? 0.35 : 0.6,
-    clearcoatRoughness: 0.22,
-    envMapIntensity: 0.55,
+    attenuationDistance: 14.0,
+    clearcoat: 0.6,
+    clearcoatRoughness: 0.18,
+    envMapIntensity: 0.85,
     normalMap: makeSlabSideNormalMap(),
-    normalScale: new THREE.Vector2(0.25, 0.25),
+    normalScale: new THREE.Vector2(0.22, 0.22),
     side: THREE.DoubleSide,
   });
-
   const slabFrame = new THREE.Mesh(slabGeometry, frameMaterial);
   slabFrame.renderOrder = 1;
   cardGroup.add(slabFrame);
@@ -477,46 +719,123 @@ if (hasCutout) {
   ]);
 }
 cardMesh.renderOrder = 0;
+// Center the card in the air gap (the gap is centered on z=0): clear plastic and
+// its surface sheen sit BOTH in front of and behind the art, and the ~ (gap-cardD)/2
+// of air behind leaves room for the contact shadow to read on the back pane — the
+// card looks suspended INSIDE the toploader, not pinned flat to one wall. X/Y are
+// already centered. (Bias toward the back with `-gap*0.20` if it reads too floaty.)
+if (holderType === 'toploader') {
+  cardMesh.position.z = 0;
+}
 cardGroup.add(cardMesh);
 
 scene.add(cardGroup);
 
 // === Interaction ===
-let isDragging = false;
+const activePointers = new Map();
+let interactionMode = null; // null | drag | pinch
 let lastX = 0, lastY = 0;
 let pointerDownX = 0, pointerDownY = 0;
+let pinchStartDist = 0;
+let pinchStartZ = initialCameraZ;
 let targetRotY = 0, targetRotX = 0;
 let autoRotate = true;
 let lastTapTime = 0;
+let ignoreTapUntil = 0;
 const TAP_MOVE_THRESHOLD = 8;
 
-function pointerDown(e) {
-  isDragging = true;
-  autoRotate = false;
-  const x = e.clientX || (e.touches && e.touches[0].clientX) || 0;
-  const y = e.clientY || (e.touches && e.touches[0].clientY) || 0;
-  lastX = x; lastY = y;
-  pointerDownX = x; pointerDownY = y;
-  e.preventDefault();
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
 }
-function pointerMove(e) {
-  if (!isDragging) return;
-  const x = e.clientX || (e.touches && e.touches[0].clientX) || 0;
-  const y = e.clientY || (e.touches && e.touches[0].clientY) || 0;
-  targetRotY += (x - lastX) * 0.01;
-  targetRotX += (y - lastY) * 0.01;
-  targetRotX = Math.max(-Math.PI / 3, Math.min(Math.PI / 3, targetRotX));
-  lastX = x; lastY = y;
-  e.preventDefault();
-}
-function pointerUp(e) {
-  if (!isDragging) return;
-  isDragging = false;
-  const x = e.clientX || (e.changedTouches && e.changedTouches[0].clientX) || lastX;
-  const y = e.clientY || (e.changedTouches && e.changedTouches[0].clientY) || lastY;
-  const moved = Math.hypot(x - pointerDownX, y - pointerDownY);
 
-  if (moved < TAP_MOVE_THRESHOLD) {
+function firstTwoPointers() {
+  return Array.from(activePointers.values()).slice(0, 2);
+}
+
+function pointerDistance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function beginPinch() {
+  const [a, b] = firstTwoPointers();
+  if (!a || !b) return;
+  interactionMode = 'pinch';
+  autoRotate = false;
+  lastTapTime = 0;
+  pinchStartDist = Math.max(1, pointerDistance(a, b));
+  pinchStartZ = targetCameraZ;
+}
+
+function pointerDown(e) {
+  canvas.setPointerCapture?.(e.pointerId);
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  autoRotate = false;
+  if (activePointers.size >= 2) {
+    beginPinch();
+  } else {
+    interactionMode = 'drag';
+    lastX = e.clientX;
+    lastY = e.clientY;
+    pointerDownX = e.clientX;
+    pointerDownY = e.clientY;
+  }
+  e.preventDefault();
+}
+
+function pointerMove(e) {
+  if (!activePointers.has(e.pointerId)) return;
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  if (activePointers.size >= 2 || interactionMode === 'pinch') {
+    if (interactionMode !== 'pinch') beginPinch();
+    const [a, b] = firstTwoPointers();
+    if (a && b && pinchStartDist > 0) {
+      const dist = Math.max(1, pointerDistance(a, b));
+      targetCameraZ = clamp(pinchStartZ * (pinchStartDist / dist), minCameraZ, maxCameraZ);
+    }
+    e.preventDefault();
+    return;
+  }
+
+  if (interactionMode === 'drag') {
+    targetRotY += (e.clientX - lastX) * 0.01;
+    targetRotX += (e.clientY - lastY) * 0.01;
+    targetRotX = clamp(targetRotX, -Math.PI / 3, Math.PI / 3);
+    lastX = e.clientX;
+    lastY = e.clientY;
+  }
+  e.preventDefault();
+}
+
+function pointerUp(e) {
+  if (!activePointers.has(e.pointerId) && interactionMode === null) return;
+  const wasPinching = interactionMode === 'pinch' || activePointers.size > 1;
+  const pointer = activePointers.get(e.pointerId) || { x: e.clientX || lastX, y: e.clientY || lastY };
+  activePointers.delete(e.pointerId);
+  canvas.releasePointerCapture?.(e.pointerId);
+
+  if (wasPinching) {
+    ignoreTapUntil = Date.now() + 350;
+    if (activePointers.size >= 2) {
+      beginPinch();
+    } else if (activePointers.size === 1) {
+      const remaining = Array.from(activePointers.values())[0];
+      interactionMode = 'drag';
+      lastX = remaining.x;
+      lastY = remaining.y;
+      pointerDownX = remaining.x;
+      pointerDownY = remaining.y;
+    } else {
+      interactionMode = null;
+      pinchStartDist = 0;
+    }
+    e.preventDefault();
+    return;
+  }
+
+  const moved = Math.hypot(pointer.x - pointerDownX, pointer.y - pointerDownY);
+
+  if (moved < TAP_MOVE_THRESHOLD && Date.now() > ignoreTapUntil) {
     const now = Date.now();
     if (now - lastTapTime < 280) {
       targetRotY += Math.PI;  // double-tap: flip 180°
@@ -527,6 +846,9 @@ function pointerUp(e) {
   } else {
     lastTapTime = 0;
   }
+
+  interactionMode = activePointers.size ? 'drag' : null;
+  e.preventDefault();
 }
 
 canvas.addEventListener('pointerdown', pointerDown);
@@ -535,27 +857,10 @@ canvas.addEventListener('pointerup', pointerUp);
 canvas.addEventListener('pointercancel', pointerUp);
 canvas.addEventListener('pointerleave', pointerUp);
 
-// Pinch zoom
-let initialPinchDist = 0;
-let initialZ = camera.position.z;
-canvas.addEventListener('touchstart', (e) => {
-  if (e.touches.length === 2) {
-    initialPinchDist = Math.hypot(
-      e.touches[0].clientX - e.touches[1].clientX,
-      e.touches[0].clientY - e.touches[1].clientY
-    );
-    initialZ = camera.position.z;
-  }
-}, { passive: false });
-canvas.addEventListener('touchmove', (e) => {
-  if (e.touches.length === 2 && initialPinchDist > 0) {
-    e.preventDefault();
-    const d = Math.hypot(
-      e.touches[0].clientX - e.touches[1].clientX,
-      e.touches[0].clientY - e.touches[1].clientY
-    );
-    camera.position.z = Math.max(3, Math.min(10, initialZ * (initialPinchDist / d)));
-  }
+canvas.addEventListener('wheel', (e) => {
+  targetCameraZ = clamp(targetCameraZ + e.deltaY * 0.006, minCameraZ, maxCameraZ);
+  autoRotate = false;
+  e.preventDefault();
 }, { passive: false });
 
 // === Gyroscope tilt (driven from Swift via GyroBridge) ===
@@ -563,7 +868,6 @@ canvas.addEventListener('touchmove', (e) => {
 // drag remains dominant. Values arrive baseline-relative and clamped.
 let gyroRotX = 0, gyroRotY = 0;
 window.nobleGyro = function (pitch, roll) {
-  autoRotate = false;
   gyroRotX = pitch * 0.6;
   gyroRotY = roll * 0.6;
 };
@@ -579,10 +883,11 @@ window.addEventListener('resize', () => {
 function animate() {
   requestAnimationFrame(animate);
   if (autoRotate) {
-    targetRotY += 0.012;
+    targetRotY += 0.014;
   }
   cardGroup.rotation.y += (targetRotY + gyroRotY - cardGroup.rotation.y) * 0.12;
   cardGroup.rotation.x += (targetRotX + gyroRotX - cardGroup.rotation.x) * 0.12;
+  camera.position.z += (targetCameraZ - camera.position.z) * 0.18;
   renderer.render(scene, camera);
 }
 animate();

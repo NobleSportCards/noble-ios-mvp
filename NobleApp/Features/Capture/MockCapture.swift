@@ -26,16 +26,21 @@ extension CaptureResult {
         )
     }
 
-    /// Device validation: the GOLDEN SET — 10 real captures (angles, sideways,
+    /// Device validation: the GOLDEN SET — real captures (angles, sideways,
     /// holo glare, toploader + raw, fronts + coloured backs) embedded as
     /// fixtures, so the real Vision+CoreImage pipeline can be checked on device
-    /// via `--mock-hard-1`…`--mock-hard-10` without re-shooting. These are the
+    /// via `--mock-hard-1`…`--mock-hard-12` without re-shooting. These are the
     /// same images the offline calibration harness (calibration/) runs on.
     /// Each is a single captured face → front-only; toploader (the default).
     @MainActor
     static func mockHard(index: Int) -> CaptureResult? {
-        let n = max(1, min(10, index))
-        guard let front = UIImage(named: String(format: "golden%02d", n)) else {
+        let n = max(1, min(12, index))
+        let assetName = switch n {
+        case 11: "golden_user_front"
+        case 12: "golden_user_back"
+        default: String(format: "golden%02d", n)
+        }
+        guard let front = UIImage(named: assetName) else {
             assertionFailure("Golden fixture missing — check Assets.xcassets")
             return nil
         }

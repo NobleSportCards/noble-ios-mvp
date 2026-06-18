@@ -1,0 +1,53 @@
+workspace:
+  name: Noble iOS MVP
+  root: /Users/larissamiyoshi/Library/CloudStorage/Dropbox/drive_sync/Personal/Ideas/noble-ios-mvp
+  language_policy: "PT-BR docs; English US code, UI strings, identifiers"
+  vault: noble-vault
+
+runtime:
+  app:
+    path: NobleApp
+    purpose: SwiftUI iOS app, capture flow, processing pipeline, Three.js viewer
+  tests:
+    path: NobleTests
+    purpose: XCTest suite for capture, matte, ML, OpenCV, quality gates and persistence
+  project_manifest:
+    path: project.yml
+    purpose: XcodeGen source of truth
+  generated_project:
+    path: Noble.xcodeproj
+    purpose: Derived Xcode project, ignored by git
+
+capture_3d:
+  pipeline:
+    - NobleApp/Features/Capture
+    - NobleApp/Features/Viewer
+    - calibration
+  model_resources:
+    - NobleApp/Resources/ML
+  app_design:
+    - DESIGN.md
+    - NobleApp/DesignSystem
+
+project_docs:
+  primary_plan: docs/plano-de-desenvolvimento.md
+  scanner_roadmap: docs/scanner-3d-analise-e-roadmap.md
+  monetization: docs/estudo-monetizacao-saas.md
+  calibration: calibration/README.md
+  cloud_service: cloud/card-processing-service/README.md
+
+external_datasets:
+  yolo_card_dataset:
+    path: /Users/larissamiyoshi/Downloads/NobleYOLOCardDataset_20260616
+    role: detector baseline, segmentation candidates, Roboflow sync, training scripts
+  workspace_harvests:
+    path: /Users/larissamiyoshi/Documents/Noble/datasets
+    role: curated and review-only card boundary datasets
+
+safety:
+  secret_paths:
+    - Config/Secrets.xcconfig
+    - .env*
+    - .secrets
+  generated_indexes:
+    - search-indexes

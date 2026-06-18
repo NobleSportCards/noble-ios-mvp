@@ -128,6 +128,15 @@ enum CardStore {
         return "CardAssets/\(cardID.uuidString)/\(name)"
     }
 
+    @discardableResult
+    static func saveData(_ data: Data, name: String, cardID: UUID) throws -> String {
+        let dir = self.assetsDirectory(for: cardID)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(name)
+        try data.write(to: url, options: .atomic)
+        return "CardAssets/\(cardID.uuidString)/\(name)"
+    }
+
     static func imageURL(forRelativePath path: String) -> URL {
         let base = FileManager.default.urls(
             for: .applicationSupportDirectory,

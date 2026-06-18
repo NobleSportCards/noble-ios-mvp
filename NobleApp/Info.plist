@@ -24,6 +24,10 @@
 	<string>Noble uses your camera to capture cards for 3D rendering.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Noble saves your captured card 3D scans to your photo library.</string>
+	<key>NobleCloudProcessingAPIKey</key>
+	<string>$(NOBLE_CLOUD_PROCESSING_API_KEY)</string>
+	<key>NobleCloudProcessingURL</key>
+	<string>$(NOBLE_CLOUD_PROCESSING_URL)</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Anton-Regular.ttf</string>

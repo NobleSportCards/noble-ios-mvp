@@ -10,9 +10,23 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    DEVELOPMENT_TEAM: ""
+    # Ryan's team (from the device's provisioning profile) so both Xcode and CLI
+    # builds sign automatically — no manual Team selection after `xcodegen generate`.
+    DEVELOPMENT_TEAM: "P4G2ZL5X4N"
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: NO
+    # OpenCV (C++) bridge — the scanner's precision detection/warp core lives in
+    # an Objective-C++ wrapper. C++17 + libc++; bitcode is removed in Xcode 16+.
+    CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+    CLANG_CXX_LIBRARY: "libc++"
+    ENABLE_BITCODE: NO
+
+packages:
+  # Prebuilt opencv2.xcframework via SwiftPM (binary target, checksummed).
+  # ~80MB; swap for a slim custom build later if App Store size matters.
+  OpenCV:
+    url: https://github.com/yeatse/opencv-spm.git
+    from: "4.11.0"
 
 targets:
   Noble:
@@ -49,6 +63,8 @@ targets:
         NSCameraUsageDescription: "Noble uses your camera to capture cards for 3D rendering."
         NSPhotoLibraryAddUsageDescription: "Noble saves your captured card 3D scans to your photo library."
         XimilarAPIKey: "$(XIMILAR_API_KEY)"
+        NobleCloudProcessingURL: "$(NOBLE_CLOUD_PROCESSING_URL)"
+        NobleCloudProcessingAPIKey: "$(NOBLE_CLOUD_PROCESSING_API_KEY)"
         UIAppFonts:
           - Anton-Regular.ttf
           - Inter-Variable.ttf
@@ -59,6 +75,9 @@ targets:
     entitlements:
       path: NobleApp/Noble.entitlements
       properties: {}
+    dependencies:
+      - package: OpenCV
+        product: OpenCV
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nobleinnovations.noble
@@ -68,6 +87,13 @@ targets:
         IPHONEOS_DEPLOYMENT_TARGET: "26.0"
         SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
         SUPPORTS_MACCATALYST: NO
+        # The Objective-C++ wrapper's plain-ObjC header (no C++) is surfaced to
+        # Swift via this bridging header; all cv:: code stays in the .mm.
+        SWIFT_OBJC_BRIDGING_HEADER: NobleApp/Features/Capture/Native/Noble-Bridging-Header.h
+        # Link everything into the app executable instead of a separate debug
+        # dylib: the debug-dylib split drops the STATIC opencv2 symbols when
+        # building for testing (undefined cv:: symbols), so disable it.
+        ENABLE_DEBUG_DYLIB: NO
 
   NobleTests:
     type: bundle.unit-test
@@ -76,12 +102,19 @@ targets:
     sources:
       - path: NobleTests
     dependencies:
+      # OpenCV is NOT linked here on purpose: the test bundle resolves the bridge
+      # symbols from the host app (TEST_HOST) at runtime. Linking the OpenCV
+      # product into both the app and the test bundle makes SPM build it in a way
+      # that drops the static cv:: symbols from the app's link.
       - target: Noble
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nobleinnovations.noble.tests
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Noble.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Noble"
         BUNDLE_LOADER: "$(TEST_HOST)"
+        # Auto-generate the test bundle's Info.plist so `xcodebuild test` can sign
+        # and run from the CLI (Xcode's ⌘U generates it implicitly; the CLI does not).
+        GENERATE_INFOPLIST_FILE: YES
 
 schemes:
   Noble:

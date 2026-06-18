@@ -34,28 +34,58 @@ final class CaptureQualityGate {
     private let minSharpness: Double = 0.0010
     private let maxAngleDeviation: CGFloat = 10
     private let minFill: CGFloat = 0.18
-    private let maxFill: CGFloat = 0.85
+    private let maxFill: CGFloat = 0.64
 
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
     private let thumbWidth = 128
 
     func evaluate(pixelBuffer: CVPixelBuffer, quad: CardQuad?) -> QualityVerdict {
+        let report = self.evaluateReport(pixelBuffer: pixelBuffer, quad: quad, confidence: 0)
         var verdict = QualityVerdict()
-        guard let quad else { return verdict }
-
-        // Geometry gates first — they're free.
-        verdict.angle = quad.maxCornerAngleDeviation <= self.maxAngleDeviation
-        verdict.framing = quad.fillFraction >= self.minFill && quad.fillFraction <= self.maxFill
-
-        // Pixel gates from a grayscale thumbnail of the quad's bounding box.
-        guard let stats = grayStats(pixelBuffer: pixelBuffer, region: quad.boundingBox) else {
-            return verdict
-        }
-        verdict.lighting = stats.mean >= self.minMeanLuma
-            && stats.mean <= self.maxMeanLuma
-            && stats.clippedFraction <= self.maxClippedFraction
-        verdict.focus = stats.laplacianVariance >= self.minSharpness
+        verdict.angle = report.anglePass
+        verdict.framing = report.framingPass
+        verdict.lighting = report.lightingPass
+        verdict.focus = report.focusPass
         return verdict
+    }
+
+    func evaluateReport(
+        pixelBuffer: CVPixelBuffer,
+        quad: CardQuad?,
+        confidence: Float
+    ) -> CaptureQualityReport {
+        guard let quad else { return .empty }
+
+        let angleDeviation = Double(quad.maxCornerAngleDeviation)
+        let fill = Double(quad.fillFraction)
+
+        guard let stats = grayStats(pixelBuffer: pixelBuffer, region: quad.boundingBox) else {
+            return CaptureQualityReport(
+                blurScore: 0,
+                meanLuma: 0,
+                clippedFraction: 1,
+                glareRatio: 1,
+                fillRatio: fill,
+                angleDeviationDegrees: angleDeviation,
+                cornerConfidence: Double(confidence),
+                skewDegrees: angleDeviation,
+                state: .searching
+            )
+        }
+
+        var report = CaptureQualityReport(
+            blurScore: stats.laplacianVariance,
+            meanLuma: stats.mean,
+            clippedFraction: stats.clippedFraction,
+            glareRatio: stats.glareFraction,
+            fillRatio: fill,
+            angleDeviationDegrees: angleDeviation,
+            cornerConfidence: Double(confidence),
+            skewDegrees: angleDeviation,
+            state: .searching
+        )
+        report.state = report.allLiveGatesPass ? .accepted : .searching
+        return report
     }
 
     // MARK: — Grayscale stats
@@ -63,6 +93,7 @@ final class CaptureQualityGate {
     struct GrayStats {
         let mean: Double
         let clippedFraction: Double
+        let glareFraction: Double
         let laplacianVariance: Double
     }
 
@@ -111,13 +142,16 @@ final class CaptureQualityGate {
 
         var sum = 0.0
         var clipped = 0
+        var glare = 0
         for value in gray {
             sum += Double(value)
             if value >= 250 { clipped += 1 }
+            if value >= 238 { glare += 1 }
         }
         let count = Double(width * height)
         let mean = (sum / count) / 255.0
         let clippedFraction = Double(clipped) / count
+        let glareFraction = Double(glare) / count
 
         // Variance of the 4-neighbour Laplacian, on normalized values.
         var lapSum = 0.0
@@ -141,6 +175,11 @@ final class CaptureQualityGate {
         let lapMean = lapSum / lapCount
         let variance = max(0, lapSqSum / lapCount - lapMean * lapMean)
 
-        return GrayStats(mean: mean, clippedFraction: clippedFraction, laplacianVariance: variance)
+        return GrayStats(
+            mean: mean,
+            clippedFraction: clippedFraction,
+            glareFraction: glareFraction,
+            laplacianVariance: variance
+        )
     }
 }

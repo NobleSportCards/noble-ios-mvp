@@ -1,5 +1,9 @@
 # CLAUDE.md — Noble Innovations iOS
 
+> Shared agent rules now live in `AGENTS.md`. Claude should read `AGENTS.md`
+> first, then use this file as Noble-specific legacy/project context.
+> Durable memory and task routing live in `noble-vault/`.
+
 App iOS (SwiftUI, iOS 26, Liquid Glass) para colecionadores de sports cards: scanner que transforma o card físico em asset 3D interativo + coleção/showcase. Hoje é protótipo de alta fidelidade: **tudo é mock exceto a captura de câmera**; a missão atual é tornar o scanner 100% real.
 
 ## Leia antes de qualquer trabalho

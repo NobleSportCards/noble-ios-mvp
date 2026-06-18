@@ -151,9 +151,12 @@ private struct ThreeViewerWebView: UIViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
         webView.backgroundColor = .clear
+        webView.allowsLinkPreview = false
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.bounces = false
         webView.scrollView.backgroundColor = .clear
+        webView.scrollView.delaysContentTouches = false
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = false
         webView.navigationDelegate = context.coordinator
 
         self.loadHTML(into: webView)

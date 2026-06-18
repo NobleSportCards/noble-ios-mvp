@@ -93,6 +93,43 @@ final class CaptureGeometryTests: XCTestCase {
         XCTAssertEqual(a.meanCornerDistance(to: b), 0.05 / 4, accuracy: 1e-9)
     }
 
+    func testExpandedOutwardProtectsManualQuadBorder() {
+        let quad = CardQuad(
+            topLeft: CGPoint(x: 0.30, y: 0.20),
+            topRight: CGPoint(x: 0.70, y: 0.20),
+            bottomRight: CGPoint(x: 0.70, y: 0.80),
+            bottomLeft: CGPoint(x: 0.30, y: 0.80)
+        )
+
+        let expanded = quad.expandedOutward(by: 0.05)
+
+        XCTAssertLessThan(expanded.topLeft.x, quad.topLeft.x)
+        XCTAssertLessThan(expanded.topLeft.y, quad.topLeft.y)
+        XCTAssertGreaterThan(expanded.bottomRight.x, quad.bottomRight.x)
+        XCTAssertGreaterThan(expanded.bottomRight.y, quad.bottomRight.y)
+        XCTAssertGreaterThan(expanded.fillFraction, quad.fillFraction)
+    }
+
+    func testExpandedOutwardClampsToFrame() {
+        let quad = CardQuad(
+            topLeft: CGPoint(x: 0.01, y: 0.02),
+            topRight: CGPoint(x: 0.99, y: 0.02),
+            bottomRight: CGPoint(x: 0.99, y: 0.98),
+            bottomLeft: CGPoint(x: 0.01, y: 0.98)
+        )
+
+        let expanded = quad.expandedOutward(by: 0.10)
+
+        for corner in expanded.corners {
+            XCTAssertGreaterThanOrEqual(corner.x, 0)
+            XCTAssertLessThanOrEqual(corner.x, 1)
+            XCTAssertGreaterThanOrEqual(corner.y, 0)
+            XCTAssertLessThanOrEqual(corner.y, 1)
+        }
+        XCTAssertEqual(expanded.topLeft.x, 0, accuracy: 0.0001)
+        XCTAssertEqual(expanded.bottomRight.y, 1, accuracy: 0.0001)
+    }
+
     // MARK: — Aspect-fill mapping
 
     func testAspectFillCenterMapsToCenter() {

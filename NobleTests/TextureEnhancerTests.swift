@@ -20,6 +20,19 @@ final class TextureEnhancerTests: XCTestCase {
         XCTAssertEqual(a.pngData(), b.pngData(), "same input must enhance to identical bytes")
     }
 
+    func testViewerFaithfulPreservesBasePixels() {
+        let input = self.sample()
+        guard let output = TextureEnhancer.viewerFaithful(input) else {
+            return XCTFail("viewerFaithful returned nil")
+        }
+        let original = self.centerRGB(input)
+        let faithful = self.centerRGB(output)
+
+        XCTAssertEqual(faithful.r, original.r, accuracy: 0.015)
+        XCTAssertEqual(faithful.g, original.g, accuracy: 0.015)
+        XCTAssertEqual(faithful.b, original.b, accuracy: 0.015)
+    }
+
     /// Center pixel RGB of an enhanced image.
     private func centerRGB(_ image: UIImage) -> (r: CGFloat, g: CGFloat, b: CGFloat) {
         let cg = image.cgImage!

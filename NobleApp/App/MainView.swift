@@ -11,6 +11,7 @@ struct MainView: View {
     /// — never two full-screen covers animating at once, and no timers.
     @State private var pendingCapture: CaptureResult?
     @State private var pendingScanned: CardEntity?
+    @State private var reopenCameraAfterProcessing = false
     @State private var showCardDetail: CardMock?
     @State private var showPortfolio = false
     @State private var showAuction: AuctionListing?
@@ -71,12 +72,22 @@ struct MainView: View {
             if let entity = self.pendingScanned {
                 self.pendingScanned = nil
                 self.scannedEntity = entity
+            } else if self.reopenCameraAfterProcessing {
+                self.reopenCameraAfterProcessing = false
+                self.showCamera = true
             }
         }) { result in
-            ProcessingView(result: result) { entity in
-                self.pendingScanned = entity
-                self.captureResult = nil
-            }
+            ProcessingView(
+                result: result,
+                onComplete: { entity in
+                    self.pendingScanned = entity
+                    self.captureResult = nil
+                },
+                onRetake: {
+                    self.reopenCameraAfterProcessing = true
+                    self.captureResult = nil
+                }
+            )
         }
         .sheet(item: self.$showCardDetail) { card in
             NavigationStack {

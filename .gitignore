@@ -36,12 +36,22 @@ fastlane/test_output
 
 # Misc
 *.log
+__pycache__/
+*.pyc
 .env
 .env.local
+.env.roboflow
 
 # Secrets — NEVER commit API keys (CLAUDE.md). Copy Secrets.example.xcconfig
 # to Secrets.xcconfig and fill in your keys.
 Config/Secrets.xcconfig
+.secrets/
+
+# Agent workspace derived/local state
+search-indexes/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 
 # Old screenshot artifacts at repo root (not docs/ — those are tracked)
 /screen-*.png

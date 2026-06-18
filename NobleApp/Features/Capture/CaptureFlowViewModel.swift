@@ -12,17 +12,111 @@ import UIKit
 /// when the parent's state changes. The `id` is also the idempotency key
 /// for persistence (one capture → at most one `CardEntity`).
 struct CaptureResult: Identifiable {
-    let id = UUID()
-    let frontFrames: [UIImage]
-    let frontQuadHint: CardQuad?
-    let backFrames: [UIImage]?
-    let backQuadHint: CardQuad?
+    let id: UUID
+    let mode: CaptureMode
+    let front: CaptureSideOutput
+    let back: CaptureSideOutput?
     let holderType: HolderType
-    /// User-confirmed card corners (original-still normalized space) from the
-    /// always-on corner-adjust step. When set, they are the DEFINITIVE quad the
-    /// rectifier warps from — guaranteeing a perfect fronto-parallel crop.
-    var frontManualQuad: CardQuad?
-    var backManualQuad: CardQuad?
+    let manualFrontQuadHint: CardQuad?
+    let manualBackQuadHint: CardQuad?
+
+    var frontFrames: [UIImage] {
+        self.front.frames
+    }
+
+    var frontQuadHint: CardQuad? {
+        self.front.quadHint
+    }
+
+    var backFrames: [UIImage]? {
+        self.back?.frames
+    }
+
+    var backQuadHint: CardQuad? {
+        self.back?.quadHint
+    }
+
+    var frontManualQuadHint: CardQuad? {
+        self.manualFrontQuadHint
+    }
+
+    var backManualQuadHint: CardQuad? {
+        self.manualBackQuadHint
+    }
+
+    var videoFieldOfView: Float? {
+        self.front.videoFieldOfView ?? self.back?.videoFieldOfView
+    }
+
+    init(
+        id: UUID = UUID(),
+        mode: CaptureMode,
+        front: CaptureSideOutput,
+        back: CaptureSideOutput?,
+        holderType: HolderType,
+        manualFrontQuadHint: CardQuad? = nil,
+        manualBackQuadHint: CardQuad? = nil
+    ) {
+        self.id = id
+        self.mode = mode
+        self.front = front
+        self.back = back
+        self.holderType = holderType
+        self.manualFrontQuadHint = manualFrontQuadHint
+        self.manualBackQuadHint = manualBackQuadHint
+    }
+
+    init(
+        id: UUID = UUID(),
+        frontFrames: [UIImage],
+        frontQuadHint: CardQuad?,
+        backFrames: [UIImage]?,
+        backQuadHint: CardQuad?,
+        holderType: HolderType,
+        videoFieldOfView: Float? = nil,
+        manualFrontQuadHint: CardQuad? = nil,
+        manualBackQuadHint: CardQuad? = nil
+    ) {
+        let front = CaptureSideOutput(
+            side: .front,
+            frames: frontFrames,
+            selectedFrame: frontFrames.first ?? UIImage(),
+            quadHint: frontQuadHint,
+            videoFieldOfView: videoFieldOfView,
+            qualityReport: .empty
+        )
+        let back = backFrames.map {
+            CaptureSideOutput(
+                side: .back,
+                frames: $0,
+                selectedFrame: $0.first ?? UIImage(),
+                quadHint: backQuadHint,
+                videoFieldOfView: videoFieldOfView,
+                qualityReport: .empty
+            )
+        }
+        self.init(
+            id: id,
+            mode: backFrames == nil ? .frontOnly : .frontAndBack,
+            front: front,
+            back: back,
+            holderType: holderType,
+            manualFrontQuadHint: manualFrontQuadHint,
+            manualBackQuadHint: manualBackQuadHint
+        )
+    }
+
+    func replacingManualQuad(_ quad: CardQuad, for side: CaptureSide) -> CaptureResult {
+        CaptureResult(
+            id: self.id,
+            mode: self.mode,
+            front: self.front,
+            back: self.back,
+            holderType: self.holderType,
+            manualFrontQuadHint: side == .front ? quad : self.manualFrontQuadHint,
+            manualBackQuadHint: side == .back ? quad : self.manualBackQuadHint
+        )
+    }
 }
 
 /// Which side is being captured.
@@ -31,11 +125,9 @@ enum CaptureSide: String {
     case back = "BACK"
 }
 
-/// Free-photo capture: the user frames the card and taps the shutter (front,
-/// then back). There is NO real-time detection, quality gating or auto-shutter
-/// — all precision happens later in the automatic post-processing pipeline.
-/// The 3D is always rendered in a toploader (the default look); the user never
-/// picks a holder.
+/// Pro guided capture: the live detector guides the user, but the shutter stays
+/// permissive. Full-resolution post-processing is the only authority for the
+/// final card boundary.
 @MainActor
 @Observable
 final class CaptureFlowViewModel {
@@ -43,47 +135,57 @@ final class CaptureFlowViewModel {
         case aiming // framing a side, waiting for the shutter
         case capturing // burst in flight
         case flipPrompt // front done — offer to scan the back
-        case preparing // detecting card edges before the adjust step
-        case adjustFront // confirm/adjust the front corners
-        case adjustBack // confirm/adjust the back corners
     }
 
     private(set) var phase: Phase = .aiming
     private(set) var side: CaptureSide = .front
     private(set) var frontPreview: UIImage?
-    /// Pre-detected corners for the always-on corner-adjust step (pre-fill).
-    private(set) var frontAutoQuad: CardQuad?
-    private(set) var backAutoQuad: CardQuad?
-    private var frontManualQuad: CardQuad?
-    private var backManualQuad: CardQuad?
+    private(set) var liveAnalysis: LiveCaptureAnalysis?
     /// Set once capture is complete (both sides, or front-only on skip).
     /// CameraView observes its `id` and hands the result up via `onCaptured`.
     private(set) var result: CaptureResult?
     var captureError: String?
+    var captureMode: CaptureMode = .frontAndBack
 
-    private var frontFrames: [UIImage] = []
-    private var backFrames: [UIImage] = []
-    private let burstCount = 3
+    private var frontOutput: CaptureSideOutput?
+    private var backOutput: CaptureSideOutput?
 
     var frontStill: UIImage? {
-        self.frontFrames.first
+        self.frontOutput?.selectedFrame
     }
 
     var backStill: UIImage? {
-        self.backFrames.first
+        self.backOutput?.selectedFrame
+    }
+
+    var canCapture: Bool {
+        self.phase == .aiming
+    }
+
+    var captureHint: String {
+        if self.phase == .capturing { return "CAPTURING…" }
+        if self.liveAnalysis?.isCaptureReady == true { return "READY · HOLD STEADY" }
+        if self.liveAnalysis?.quad != nil { return "GOOD · TAP TO CAPTURE" }
+        return self.liveAnalysis?.report.hint ?? "FIND THE CARD"
     }
 
     private weak var controller: CameraController?
 
     func attach(to controller: CameraController) {
         self.controller = controller
+        controller.onAnalysis = { [weak self] analysis in
+            self?.liveAnalysis = analysis
+        }
     }
 
-    func detach() {}
+    func detach() {
+        self.controller?.onAnalysis = nil
+    }
 
     // MARK: — Capture
 
-    /// Manual shutter for the current side.
+    /// Guided shutter for the current side. It stays permissive: a shaky live
+    /// quad is only a hint, then the still pipeline decides accept/rescue/retake.
     func captureManually() {
         guard self.phase == .aiming else { return }
         Task { await self.capture() }
@@ -95,18 +197,32 @@ final class CaptureFlowViewModel {
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
 
         do {
-            let frames = try await controller.captureBurst(count: self.burstCount)
+            let analysis = self.liveAnalysis
+            let burstCount = max(3, min(5, analysis?.report.recommendedBurstCount ?? 3))
+            let frames = try await controller.captureBurst(count: burstCount)
+            let sideOutput = CaptureSideOutput(
+                side: self.side,
+                frames: frames,
+                selectedFrame: frames.first ?? UIImage(),
+                quadHint: analysis?.quad,
+                videoFieldOfView: controller.videoFieldOfView,
+                qualityReport: analysis?.report ?? .empty
+            )
             UINotificationFeedbackGenerator().notificationOccurred(.success)
 
             switch self.side {
             case .front:
-                self.frontFrames = frames
-                self.frontPreview = frames.first
-                self.side = .back
-                self.phase = .flipPrompt
+                self.frontOutput = sideOutput
+                self.frontPreview = sideOutput.selectedFrame
+                if self.captureMode == .frontOnly {
+                    self.result = self.makeResult()
+                } else {
+                    self.side = .back
+                    self.phase = .flipPrompt
+                }
             case .back:
-                self.backFrames = frames
-                self.beginAdjust()
+                self.backOutput = sideOutput
+                self.result = self.makeResult()
             }
         } catch {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
@@ -121,75 +237,33 @@ final class CaptureFlowViewModel {
         self.phase = .aiming
     }
 
-    /// From the flip prompt: skip the back (front only).
+    /// From the flip prompt: skip the back (front only) → straight to processing.
+    /// All corner detection + frontalization is now fully automatic downstream;
+    /// there is no manual corner step.
     func skipBack() {
         guard self.phase == .flipPrompt else { return }
-        self.beginAdjust()
-    }
-
-    // MARK: — Corner adjust (always-on)
-
-    /// Capture done → detect the front corners, then show the adjust step.
-    private func beginAdjust() {
-        self.side = .front
-        self.phase = .preparing
-        Task {
-            self.frontAutoQuad = await Self.autoQuad(self.frontFrames.first)
-            self.phase = .adjustFront
-        }
-    }
-
-    /// User confirmed the FRONT corners → adjust the back (if any), else finish.
-    func confirmFront(_ quad: CardQuad) {
-        guard self.phase == .adjustFront else { return }
-        self.frontManualQuad = quad
-        guard !self.backFrames.isEmpty else { self.result = self.makeResult(); return }
-        self.side = .back
-        self.phase = .preparing
-        Task {
-            self.backAutoQuad = await Self.autoQuad(self.backFrames.first)
-            self.phase = .adjustBack
-        }
-    }
-
-    /// User confirmed the BACK corners → finish.
-    func confirmBack(_ quad: CardQuad) {
-        guard self.phase == .adjustBack else { return }
-        self.backManualQuad = quad
+        self.captureMode = .frontOnly
         self.result = self.makeResult()
-    }
-
-    private static func autoQuad(_ image: UIImage?) async -> CardQuad? {
-        guard let image else { return nil }
-        return await Task.detached { PerspectiveRectifier.autoQuad(for: image) }.value
     }
 
     /// Restart everything (e.g. "retake").
     func resetFlow() {
-        self.frontFrames = []
-        self.backFrames = []
+        self.frontOutput = nil
+        self.backOutput = nil
         self.frontPreview = nil
-        self.frontAutoQuad = nil
-        self.backAutoQuad = nil
-        self.frontManualQuad = nil
-        self.backManualQuad = nil
+        self.liveAnalysis = nil
         self.result = nil
         self.side = .front
         self.phase = .aiming
     }
 
     private func makeResult() -> CaptureResult? {
-        guard !self.frontFrames.isEmpty else { return nil }
-        // Holder is ALWAYS toploader (the default 3D render); no picker.
-        // Manual quads (from the always-on adjust step) are the definitive crop.
+        guard let frontOutput else { return nil }
         return CaptureResult(
-            frontFrames: self.frontFrames,
-            frontQuadHint: nil,
-            backFrames: self.backFrames.isEmpty ? nil : self.backFrames,
-            backQuadHint: nil,
-            holderType: .toploader,
-            frontManualQuad: self.frontManualQuad,
-            backManualQuad: self.backManualQuad
+            mode: self.captureMode,
+            front: frontOutput,
+            back: self.backOutput,
+            holderType: .raw
         )
     }
 }

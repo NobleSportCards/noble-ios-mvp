@@ -18,6 +18,19 @@ A high-fidelity iOS prototype reimagining how collectors discover, auction, trad
 
 <br/>
 
+### Agent workspace
+
+AI-agent operating rules, durable project memory, source maps, and retrieval tooling live in:
+
+- `AGENTS.md`
+- `agent-docs/`
+- `noble-vault/`
+- `scripts/ai-tooling/`
+
+Start with `AGENTS.md` before using agents on this repo. Runtime product documentation below remains the human-facing app README.
+
+<br/>
+
 [![Swift](https://img.shields.io/badge/Swift_5.9-FA7343?style=for-the-badge&logo=swift&logoColor=white)](https://swift.org)
 [![iOS 26](https://img.shields.io/badge/iOS_26-000000?style=for-the-badge&logo=apple&logoColor=white)](https://developer.apple.com/ios/)
 [![SwiftUI](https://img.shields.io/badge/SwiftUI-0066ff?style=for-the-badge&logo=swift&logoColor=white)](https://developer.apple.com/swiftui/)

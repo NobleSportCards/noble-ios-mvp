@@ -1,0 +1,35 @@
+{
+  "workspace": "Noble iOS MVP",
+  "root": "/Users/larissamiyoshi/Library/CloudStorage/Dropbox/drive_sync/Personal/Ideas/noble-ios-mvp",
+  "created_or_updated": "2026-06-18",
+  "vault": "noble-vault",
+  "canonical_entrypoints": [
+    "AGENTS.md",
+    "agent-docs/README.md",
+    "noble-vault/00-System/Agent Operating Manual.md"
+  ],
+  "external_sources": {
+    "main_dataset": "/Users/larissamiyoshi/Downloads/NobleYOLOCardDataset_20260616",
+    "auxiliary_dataset_workspace": "/Users/larissamiyoshi/Documents/Noble/datasets"
+  },
+  "secret_policy": {
+    "never_read": [
+      "Config/Secrets.xcconfig",
+      ".env*",
+      ".secrets",
+      "*.pem",
+      "*.key"
+    ],
+    "allowed_reference_style": [
+      "secret-label:<purpose>",
+      "local-wrapper-script",
+      "workspace-safe-config-key-name"
+    ]
+  },
+  "validation": [
+    "python3 scripts/ai-tooling/validate_workspace_core.py --check",
+    "python3 scripts/ai-tooling/validate_obsidian_vault.py --check",
+    "python3 scripts/ai-tooling/obsidian_fts.py rebuild",
+    "python3 scripts/ai-tooling/obsidian_fts.py check"
+  ]
+}

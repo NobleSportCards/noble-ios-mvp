@@ -110,13 +110,24 @@ final class RectangleDetector {
 struct QuadStabilityTracker {
     private(set) var stableFrameCount = 0
     private var lastQuad: CardQuad?
+    private(set) var displayQuad: CardQuad?
+    private var lostFrameCount = 0
 
     let requiredFrames: Int
     let driftThreshold: CGFloat
+    let holdFrames: Int
+    let smoothing: CGFloat
 
-    init(requiredFrames: Int = 8, driftThreshold: CGFloat = 0.015) {
+    init(
+        requiredFrames: Int = 8,
+        driftThreshold: CGFloat = 0.015,
+        holdFrames: Int = 6,
+        smoothing: CGFloat = 0.28
+    ) {
         self.requiredFrames = requiredFrames
         self.driftThreshold = driftThreshold
+        self.holdFrames = holdFrames
+        self.smoothing = smoothing
     }
 
     var isStable: Bool {
@@ -130,19 +141,39 @@ struct QuadStabilityTracker {
 
     mutating func update(with quad: CardQuad?) {
         guard let quad else {
-            self.reset()
+            self.lostFrameCount += 1
+            self.stableFrameCount = 0
+            if self.lostFrameCount > self.holdFrames {
+                self.reset()
+            }
             return
         }
+        self.lostFrameCount = 0
         if let last = lastQuad, last.meanCornerDistance(to: quad) <= driftThreshold {
             self.stableFrameCount += 1
         } else {
             self.stableFrameCount = 1
         }
         self.lastQuad = quad
+        self.displayQuad = self.displayQuad.map { Self.interpolate(from: $0, to: quad, alpha: self.smoothing) } ?? quad
     }
 
     mutating func reset() {
         self.stableFrameCount = 0
         self.lastQuad = nil
+        self.displayQuad = nil
+        self.lostFrameCount = 0
+    }
+
+    private static func interpolate(from a: CardQuad, to b: CardQuad, alpha: CGFloat) -> CardQuad {
+        func mix(_ p: CGPoint, _ q: CGPoint) -> CGPoint {
+            CGPoint(x: p.x + (q.x - p.x) * alpha, y: p.y + (q.y - p.y) * alpha)
+        }
+        return CardQuad(
+            topLeft: mix(a.topLeft, b.topLeft),
+            topRight: mix(a.topRight, b.topRight),
+            bottomRight: mix(a.bottomRight, b.bottomRight),
+            bottomLeft: mix(a.bottomLeft, b.bottomLeft)
+        )
     }
 }

@@ -24,6 +24,7 @@ final class QualityGateTests: XCTestCase {
         }
         let stats = CaptureQualityGate.stats(gray: gray, width: w, height: h)
         XCTAssertEqual(try XCTUnwrap(stats?.clippedFraction), 0.25, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(stats?.glareFraction), 0.25, accuracy: 0.001)
     }
 
     func testCheckerboardIsSharp() throws {
@@ -59,6 +60,245 @@ final class QualityGateTests: XCTestCase {
         XCTAssertTrue(verdict.allPass)
     }
 
+    func testQualityReportAdaptiveBurst() {
+        var report = CaptureQualityReport(
+            blurScore: 0.002,
+            meanLuma: 0.5,
+            clippedFraction: 0.01,
+            glareRatio: 0.01,
+            fillRatio: 0.45,
+            angleDeviationDegrees: 2,
+            cornerConfidence: 0.9,
+            skewDegrees: 0.2,
+            state: .accepted
+        )
+        XCTAssertTrue(report.allLiveGatesPass)
+        XCTAssertEqual(report.recommendedBurstCount, 3)
+
+        report.glareRatio = 0.06
+        XCTAssertEqual(report.recommendedBurstCount, 5)
+        XCTAssertTrue(report.glarePass)
+
+        report.glareRatio = 0.09
+        XCTAssertFalse(report.glarePass)
+        XCTAssertEqual(report.hint, "TILT AWAY FROM GLARE")
+    }
+
+    func testQualityReportHighFillAsksForMoreBorder() {
+        let report = CaptureQualityReport(
+            blurScore: 0.002,
+            meanLuma: 0.5,
+            clippedFraction: 0.01,
+            glareRatio: 0.01,
+            fillRatio: 0.78,
+            angleDeviationDegrees: 2,
+            cornerConfidence: 0.9,
+            skewDegrees: 0.2,
+            state: .searching
+        )
+
+        XCTAssertFalse(report.framingPass)
+        XCTAssertEqual(report.hint, "MOVE FARTHER · LEAVE BORDER")
+    }
+
+    func testQualityReportKeepsExtraCaptureBreathingRoom() {
+        let report = CaptureQualityReport(
+            blurScore: 0.002,
+            meanLuma: 0.5,
+            clippedFraction: 0.01,
+            glareRatio: 0.01,
+            fillRatio: 0.68,
+            angleDeviationDegrees: 2,
+            cornerConfidence: 0.9,
+            skewDegrees: 0.2,
+            state: .searching
+        )
+
+        XCTAssertFalse(report.framingPass)
+        XCTAssertEqual(report.hint, "MOVE FARTHER · LEAVE BORDER")
+    }
+
+    func testProcessingReportAcceptanceState() {
+        var report = ProcessingQualityReport(
+            usedCropFallback: false,
+            skewDegrees: 0.4,
+            cornerRadiusFraction: 0.05,
+            aspect: 0.716,
+            cutoutSucceeded: true,
+            fallbackReason: nil
+        )
+        XCTAssertEqual(report.acceptanceState, .accepted)
+        report.skewDegrees = 1.0
+        XCTAssertEqual(report.acceptanceState, .needsRescue)
+        report.skewDegrees = 2.5
+        XCTAssertEqual(report.acceptanceState, .needsRetake)
+        report.skewDegrees = 0.4
+        report.cutoutSucceeded = false
+        XCTAssertEqual(report.acceptanceState, .needsRescue)
+        report.usedCropFallback = true
+        XCTAssertEqual(report.acceptanceState, .needsRetake)
+    }
+
+    func testProcessingReportRejectsGhostedMerge() {
+        var report = ProcessingQualityReport(
+            usedCropFallback: false,
+            skewDegrees: 0.2,
+            cornerRadiusFraction: 0.05,
+            aspect: 0.716,
+            cutoutSucceeded: true,
+            fallbackReason: nil,
+            ghostingScore: 0.12
+        )
+        XCTAssertEqual(report.acceptanceState, .needsRetake)
+
+        report.ghostingScore = 0.01
+        report.borderLossPx = 8
+        XCTAssertEqual(report.acceptanceState, .needsRescue)
+        report.borderLossPx = 8.1
+        XCTAssertEqual(report.acceptanceState, .needsRetake)
+    }
+
+    func testProcessingReportRejectsVisibleBackgroundSliver() {
+        var report = ProcessingQualityReport(
+            usedCropFallback: false,
+            skewDegrees: 0.2,
+            cornerRadiusFraction: 0.05,
+            aspect: 63.0 / 88.0,
+            cutoutSucceeded: true,
+            fallbackReason: nil,
+            edgeCompletenessScore: 0.99,
+            opaqueBackgroundPixelCount: 0,
+            rgbContaminationScore: 0.010,
+            alphaBBoxAspect: 63.0 / 88.0
+        )
+        XCTAssertEqual(report.acceptanceState, .accepted)
+
+        report.backgroundSliverScore = 0.003
+        XCTAssertEqual(report.acceptanceState, .needsRescue)
+        report.backgroundSliverScore = 0.021
+        XCTAssertEqual(report.acceptanceState, .needsRetake)
+        report.backgroundSliverScore = 0
+
+        report.rgbContaminationScore = 0.013
+        XCTAssertEqual(report.acceptanceState, .needsRescue)
+        report.rgbContaminationScore = 0.061
+        XCTAssertEqual(report.acceptanceState, .needsRetake)
+        report.rgbContaminationScore = 0
+
+        report.opaqueBackgroundPixelCount = 5
+        XCTAssertEqual(report.acceptanceState, .needsRescue)
+        report.opaqueBackgroundPixelCount = 33
+        XCTAssertEqual(report.acceptanceState, .needsRetake)
+    }
+
+    func testOnlyTrueSegmentationOrRefinedManualBoundaryAvoidsManualRescue() {
+        XCTAssertFalse(CardProcessingPipeline.boundaryRequiresReview("mlSegOuterCard"))
+        XCTAssertFalse(CardProcessingPipeline.boundaryRequiresReview("manualOuterCardSafe"))
+
+        XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("manualOuterCard"))
+        XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("unknownBoundary"))
+        XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("twoPassOuterCard"))
+        XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("refinedCompositeOuterCard"))
+        XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("opencvOuterCard"))
+        XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("fallbackOuterCard"))
+        XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("mlROIRefinedOuterCard"))
+        XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("mlBoxSeedRefinedOuterCard"))
+        XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("mlBoxSeedOnly"))
+        XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("opencvOuterCardConservative"))
+        XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("visionOuterCardConservative"))
+        XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("visionForegroundOuterCard"))
+    }
+
+    func testPersistenceGateBlocksRejectedAssets() {
+        let accepted = ProcessingQualityReport(
+            usedCropFallback: false,
+            skewDegrees: 0.2,
+            cornerRadiusFraction: 0.05,
+            aspect: 63.0 / 88.0,
+            cutoutSucceeded: true,
+            fallbackReason: nil,
+            candidateScore: 0.95,
+            edgePreservationScore: 0.99,
+            outerBoundaryConfidence: 0.95,
+            edgeCompletenessScore: 0.99,
+            alphaBBoxAspect: 63.0 / 88.0
+        )
+        let rescue = ProcessingQualityReport(
+            usedCropFallback: false,
+            skewDegrees: 0.2,
+            cornerRadiusFraction: 0.05,
+            aspect: 63.0 / 88.0,
+            cutoutSucceeded: true,
+            fallbackReason: nil,
+            manualRescueRequired: true,
+            edgeCompletenessScore: 0.96,
+            alphaBBoxAspect: 63.0 / 88.0
+        )
+        let retake = ProcessingQualityReport(
+            usedCropFallback: false,
+            skewDegrees: 0.2,
+            cornerRadiusFraction: 0.05,
+            aspect: 63.0 / 88.0,
+            cutoutSucceeded: true,
+            fallbackReason: nil,
+            retakeReason: "sourceBorderTouch",
+            alphaBBoxAspect: 63.0 / 88.0
+        )
+
+        XCTAssertNil(ProcessedAssetPersistenceGate.blockingSide(front: accepted, back: nil, mode: .frontOnly))
+        XCTAssertEqual(ProcessedAssetPersistenceGate.blockingSide(front: rescue, back: nil, mode: .frontOnly), .front)
+        XCTAssertEqual(ProcessedAssetPersistenceGate.blockingSide(front: accepted, back: retake, mode: .frontAndBack), .back)
+        XCTAssertNil(ProcessedAssetPersistenceGate.blockingSide(front: accepted, back: retake, mode: .frontOnly))
+    }
+
+    func testReviewedPersistenceAllowsCleanManualRescueButBlocksHardFailures() {
+        var reviewed = ProcessingQualityReport(
+            usedCropFallback: false,
+            skewDegrees: 0.6,
+            cornerRadiusFraction: 0.05,
+            aspect: 63.0 / 88.0,
+            cutoutSucceeded: true,
+            fallbackReason: "manualRescueReview",
+            manualRescueRequired: true,
+            backgroundSliverScore: 0.0015,
+            outerBoundaryConfidence: 0.86,
+            edgeCompletenessScore: 0.972,
+            opaqueBackgroundPixelCount: 2,
+            rgbContaminationScore: 0.010,
+            alphaBBoxAspect: 63.0 / 88.0
+        )
+
+        XCTAssertEqual(reviewed.acceptanceState, CaptureQualityState.needsRescue)
+        XCTAssertTrue(
+            reviewed.allowsReviewedPersistence,
+            "A clean rescue/manual-source scan should show USE THIS SCAN instead of trapping the user in retake/adjust."
+        )
+
+        reviewed.backgroundSliverScore = 0.008
+        XCTAssertFalse(reviewed.allowsReviewedPersistence, "visible table/background must still block override")
+        reviewed.backgroundSliverScore = 0.0015
+
+        reviewed.borderLossPx = 4
+        XCTAssertFalse(reviewed.allowsReviewedPersistence, "manual review must not override visible card-border loss")
+        reviewed.borderLossPx = 0
+
+        reviewed.rgbContaminationScore = 0.018
+        XCTAssertFalse(reviewed.allowsReviewedPersistence, "desk/table color contamination must stay below the reviewed-save threshold")
+        reviewed.rgbContaminationScore = 0.010
+
+        reviewed.outerBoundaryConfidence = 0.78
+        XCTAssertFalse(reviewed.allowsReviewedPersistence, "review override still needs objective outer-boundary confidence")
+        reviewed.outerBoundaryConfidence = 0.86
+
+        reviewed.ghostingScore = 0.12
+        XCTAssertEqual(reviewed.acceptanceState, CaptureQualityState.needsRetake)
+        XCTAssertFalse(reviewed.allowsReviewedPersistence, "ghosted burst merge is a hard retake")
+        reviewed.ghostingScore = 0
+
+        reviewed.retakeReason = "sourceBorderTouch"
+        XCTAssertFalse(reviewed.allowsReviewedPersistence, "explicit retake reason must not be user-overridable")
+    }
+
     // MARK: — Stability tracker
 
     func testStabilityRequiresConsecutiveCalmFrames() {
@@ -83,8 +323,15 @@ final class QualityGateTests: XCTestCase {
         tracker.update(with: jumped)
         XCTAssertFalse(tracker.isStable)
 
-        // …and losing the quad resets entirely.
+        // Losing the quad briefly keeps the display quad alive, so the live UI
+        // doesn't flicker back to the static guide.
         tracker.update(with: nil)
         XCTAssertEqual(tracker.progress, 0)
+        XCTAssertNotNil(tracker.displayQuad)
+
+        for _ in 0 ..< 6 {
+            tracker.update(with: nil)
+        }
+        XCTAssertNil(tracker.displayQuad)
     }
 }

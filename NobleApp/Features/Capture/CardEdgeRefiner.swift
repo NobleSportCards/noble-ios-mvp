@@ -8,11 +8,10 @@ import Foundation
 /// *thousands* of real edge pixels: for each (already roughly axis-aligned) card
 /// edge it AVERAGES the perpendicular COLOUR-gradient profile across many
 /// scanlines — the straight card edge reinforces at a consistent offset while
-/// inner art / wood-grain / glare cancels out — then takes the sub-pixel peak
-/// CLOSEST to the seed and shifts the seed line (good orientation from the TLS
-/// seg fit) by that offset. Edges with no clear gradient (e.g. a white border on
-/// a light table) keep the seed — never worse; the always-on manual corner step
-/// is the guarantee for those.
+/// inner art / wood-grain / glare cancels out. It prefers a strong OUTSIDE edge
+/// when the seed sits slightly inside the physical card, otherwise falls back to
+/// the strongest sub-pixel peak closest to the seed. Edges with no clear
+/// gradient (e.g. a white border on a light table) keep the seed — never worse.
 ///
 /// Colour (not just luma) gradient because a card edge usually differs in HUE
 /// from the background even when luma matches. Pure + UIKit-free so the macOS
@@ -28,10 +27,10 @@ struct EdgeRefinementResult: Equatable {
 
 enum CardEdgeRefiner {
     // Tunables (calibrate on the golden set / device).
-    static let scanlines = 96
-    static let bandFraction: CGFloat = 0.025 // ± perpendicular search depth (frac of short side)
+    static let scanlines = 128
+    static let bandFraction: CGFloat = 0.045 // ± perpendicular search depth (frac of short side)
     static let edgeMarginFraction: CGFloat = 0.12 // skip near corners (fillets)
-    static let minGradient: CGFloat = 8 // min averaged colour-gradient peak
+    static let minGradient: CGFloat = 6 // min averaged colour-gradient peak
     static let minProminence: Float = 1.4 // peak / mean — below this, keep the seed edge
     static let maxOrientationCorrectionDegrees: CGFloat = 2.0 // beyond this, keep seed tilt (noise)
 
@@ -67,11 +66,10 @@ enum CardEdgeRefiner {
         let centroid = CGPoint(x: (tl.x + tr.x + br.x + bl.x) / 4, y: (tl.y + tr.y + br.y + bl.y) / 4)
 
         /// Refine one edge: AVERAGE the perpendicular colour-gradient across all
-        /// scanlines, take the sub-pixel peak closest to the seed, and shift the
-        /// seed line by that offset. POSITION-ONLY (keeps the seed's reliable TLS
-        /// orientation) → can never introduce tilt, so it is strictly never-worse.
-        /// Low-contrast edges with no clear gradient keep the seed exactly. (The
-        /// always-on manual corner step is the guarantee for the residual tilt.)
+        /// scanlines, prefer an outside physical-edge peak when present, then
+        /// fit the actual sampled edge pixels when they agree with the seed
+        /// orientation. Low-confidence or over-rotated fits fall back to a
+        /// position-only shift; low-contrast edges keep the seed exactly.
         func refineEdge(
             _ a: CGPoint,
             _ b: CGPoint,
@@ -86,6 +84,10 @@ enum CardEdgeRefiner {
             guard let seedLine = lineThrough((a.x, a.y), (b.x, b.y)) else { return nil }
 
             var avg = [CGFloat](repeating: 0, count: ns)
+            var profiles: [[CGFloat]] = []
+            profiles.reserveCapacity(self.scanlines)
+            var profileOrigins: [CGPoint] = []
+            profileOrigins.reserveCapacity(self.scanlines)
             let m0 = self.edgeMarginFraction, m1 = 1 - self.edgeMarginFraction
             for s in 0 ..< self.scanlines {
                 let t = m0 + (m1 - m0) * (CGFloat(s) + 0.5) / CGFloat(self.scanlines)
@@ -93,14 +95,19 @@ enum CardEdgeRefiner {
                 var pr = [CGFloat](repeating: 0, count: ns)
                 var pg = [CGFloat](repeating: 0, count: ns)
                 var pb = [CGFloat](repeating: 0, count: ns)
+                var profile = [CGFloat](repeating: 0, count: ns)
                 for i in 0 ..< ns {
                     let d = -band + 2 * band * CGFloat(i) / CGFloat(ns - 1)
                     let c = self.sampleRGB(rgba, width, height, ox + nx * d, oy + ny * d)
                     pr[i] = c.0; pg[i] = c.1; pb[i] = c.2
                 }
                 for i in 1 ..< (ns - 1) {
-                    avg[i] += (abs(pr[i + 1] - pr[i - 1]) + abs(pg[i + 1] - pg[i - 1]) + abs(pb[i + 1] - pb[i - 1])) / 3
+                    let gradient = (abs(pr[i + 1] - pr[i - 1]) + abs(pg[i + 1] - pg[i - 1]) + abs(pb[i + 1] - pb[i - 1])) / 3
+                    profile[i] = gradient
+                    avg[i] += gradient
                 }
+                profiles.append(profile)
+                profileOrigins.append(CGPoint(x: ox, y: oy))
             }
             let inv = 1 / CGFloat(self.scanlines)
             for i in 0 ..< ns {
@@ -108,32 +115,68 @@ enum CardEdgeRefiner {
             }
             let meanAll = avg.reduce(0, +) / CGFloat(ns)
 
-            // Strong averaged-gradient peak CLOSEST to the seed (δ≈0).
+            // Strong averaged-gradient peaks. A positive delta is outward from
+            // the seed. When Vision/OpenCV lands a few pixels inside the card,
+            // choosing that outside peak preserves the physical border; if no
+            // such peak is strong, use the closest peak for the old never-worse
+            // behavior.
             let center = (ns - 1) / 2
-            var pk = -1
-            var bestDist = Int.max
+            var peaks: [(index: Int, delta: CGFloat, strength: CGFloat, distance: Int)] = []
             for i in 2 ... (ns - 3)
                 where avg[i] >= self.minGradient && avg[i] >= avg[i - 1] && avg[i] >= avg[i + 1]
                 && Float(avg[i] / (meanAll + 1)) >= self.minProminence
             {
-                let dist = abs(i - center)
-                if dist < bestDist { bestDist = dist; pk = i }
+                let pa = avg[i - 1], pbv = avg[i], pc = avg[i + 1]
+                let den = pa - 2 * pbv + pc
+                let frac: CGFloat = abs(den) > 1e-6 ? max(-1, min(1, 0.5 * (pa - pc) / den)) : 0
+                let delta = -band + 2 * band * (CGFloat(i) + frac) / CGFloat(ns - 1)
+                peaks.append((i, delta, pbv / (meanAll + 1), abs(i - center)))
             }
-            guard pk >= 2, pk <= ns - 3 else {
+            guard let closest = peaks.min(by: {
+                $0.distance == $1.distance ? $0.strength > $1.strength : $0.distance < $1.distance
+            }) else {
                 Self.dbg("    edge[\(label)] no peak → seed\n")
                 return (seedLine, 0)
             }
+            let outside = peaks
+                .filter { $0.delta > 0.75 && $0.strength >= closest.strength * 0.92 }
+                .max(by: { $0.strength == $1.strength ? $0.delta < $1.delta : $0.strength < $1.strength })
+            let pk = (outside ?? closest).index
             let pa = avg[pk - 1], pbv = avg[pk], pc = avg[pk + 1]
             let den = pa - 2 * pbv + pc
             let frac: CGFloat = abs(den) > 1e-6 ? max(-1, min(1, 0.5 * (pa - pc) / den)) : 0
             let delta = -band + 2 * band * (CGFloat(pk) + frac) / CGFloat(ns - 1)
-            // Shift the seed line by δ along the outward normal (position only).
+            // Shift the seed line by δ along the outward normal. When enough
+            // per-scanline peaks agree, replace the shifted seed with a fitted
+            // physical edge line. This recovers the subtle side-angle errors
+            // that otherwise amputate a visible card border after homography.
             let dotN = seedLine.a * nx + seedLine.b * ny
             Self
                 .dbg(
                     "    edge[\(label)] δ=\(String(format: "%.1f", delta)) strength=\(String(format: "%.2f", Float(pbv / (meanAll + 1)) / 3))\n"
                 )
-            return ((seedLine.a, seedLine.b, seedLine.c - dotN * delta), min(1, Float(pbv / (meanAll + 1)) / 3))
+            let shifted = (seedLine.a, seedLine.b, seedLine.c - dotN * delta)
+            let confidence = min(1, Float(pbv / (meanAll + 1)) / 3)
+            let edgePoints = self.edgePoints(
+                profiles: profiles,
+                origins: profileOrigins,
+                normal: (nx, ny),
+                band: band,
+                selectedIndex: pk,
+                ns: ns,
+                minGradient: self.minGradient,
+                minProminence: self.minProminence
+            )
+            if confidence >= 0.18,
+               edgePoints.count >= max(24, self.scanlines / 4),
+               let fitted = CardBoundaryRefiner.fitLine(edgePoints),
+               self.angleDeltaDegrees(seedLine, fitted) <= self.maxOrientationCorrectionDegrees,
+               self.meanDistance(edgePoints, to: fitted) <= max(1.5, band * 0.10)
+            {
+                return (fitted, confidence)
+            }
+
+            return (shifted, confidence)
         }
 
         guard let top = refineEdge(tl, tr, "T"), let right = refineEdge(tr, br, "R"),
@@ -170,6 +213,60 @@ enum CardEdgeRefiner {
         guard len > 1e-6 else { return nil }
         let a = -dy / len, b = dx / len
         return (a, b, -(a * p1.0 + b * p1.1))
+    }
+
+    private static func edgePoints(
+        profiles: [[CGFloat]],
+        origins: [CGPoint],
+        normal: (CGFloat, CGFloat),
+        band: CGFloat,
+        selectedIndex: Int,
+        ns: Int,
+        minGradient: CGFloat,
+        minProminence: Float
+    ) -> [(CGFloat, CGFloat)] {
+        guard profiles.count == origins.count, ns > 3 else { return [] }
+        let lo = max(1, selectedIndex - 3)
+        let hi = min(ns - 2, selectedIndex + 3)
+        var points: [(CGFloat, CGFloat)] = []
+        points.reserveCapacity(profiles.count)
+
+        for (row, origin) in zip(profiles, origins) {
+            let mean = row.reduce(CGFloat(0), +) / CGFloat(max(1, row.count))
+            guard let best = (lo ... hi).max(by: { row[$0] < row[$1] }),
+                  row[best] >= minGradient,
+                  Float(row[best] / (mean + 1)) >= minProminence
+            else { continue }
+
+            let pa = row[max(0, best - 1)]
+            let pb = row[best]
+            let pc = row[min(ns - 1, best + 1)]
+            let den = pa - 2 * pb + pc
+            let frac: CGFloat = abs(den) > 1e-6 ? max(-1, min(1, 0.5 * (pa - pc) / den)) : 0
+            let delta = -band + 2 * band * (CGFloat(best) + frac) / CGFloat(ns - 1)
+            points.append((origin.x + normal.0 * delta, origin.y + normal.1 * delta))
+        }
+
+        return points
+    }
+
+    private static func angleDeltaDegrees(
+        _ lhs: (a: CGFloat, b: CGFloat, c: CGFloat),
+        _ rhs: (a: CGFloat, b: CGFloat, c: CGFloat)
+    ) -> CGFloat {
+        let dot = min(1, max(-1, abs(lhs.a * rhs.a + lhs.b * rhs.b)))
+        return acos(dot) * 180 / .pi
+    }
+
+    private static func meanDistance(
+        _ points: [(CGFloat, CGFloat)],
+        to line: (a: CGFloat, b: CGFloat, c: CGFloat)
+    ) -> CGFloat {
+        guard !points.isEmpty else { return .greatestFiniteMagnitude }
+        let total = points.reduce(CGFloat(0)) { partial, point in
+            partial + abs(line.a * point.0 + line.b * point.1 + line.c)
+        }
+        return total / CGFloat(points.count)
     }
 
     static func sampleRGB(

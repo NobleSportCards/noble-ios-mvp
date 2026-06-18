@@ -89,10 +89,10 @@ struct CardDetailView: View {
             )
 
             if let entity {
-                // `.id(finishRaw)` rebuilds the webview when the user picks
-                // a new finish — the material preset lives in the HTML.
+                // Rebuild when finish/holder changes — both live in the HTML
+                // scene graph/material setup.
                 CardViewerView(payload: ViewerPayload(entity: entity))
-                    .id(entity.finishRaw)
+                    .id("\(entity.finishRaw)-\(entity.holderTypeRaw)")
             } else {
                 CardViewerView(card: self.card)
             }
@@ -100,7 +100,7 @@ struct CardDetailView: View {
             if self.showHint {
                 VStack {
                     Spacer()
-                    EyebrowText("DRAG · PINCH · DOUBLE-TAP", color: .white, size: 10)
+                    EyebrowText("DRAG · PINCH ZOOM · DOUBLE-TAP", color: .white, size: 10)
                         .padding(.horizontal, Spacing.m)
                         .padding(.vertical, 6)
                         .glassEffect(.regular.tint(.nobleOrange), in: .capsule)
@@ -109,7 +109,7 @@ struct CardDetailView: View {
                 }
             }
         }
-        .containerRelativeFrame(.vertical) { length, _ in length * 0.95 }
+        .containerRelativeFrame(.vertical) { length, _ in length * 0.84 }
         .visualEffect { content, geometry in
             let frame = geometry.frame(in: .scrollView(axis: .vertical))
             let scrollDistance = max(0, -frame.minY)
@@ -272,6 +272,7 @@ struct CardDetailView: View {
             if let entity {
                 self.identifySection(entity)
                 self.finishPicker(entity)
+                self.holderPicker(entity)
             }
 
             if entity == nil {
@@ -379,6 +380,31 @@ struct CardDetailView: View {
         }
     }
 
+    /// Presentation preset — the captured card stays clean; this only changes
+    /// the synthetic 3D holder wrapped around it.
+    private func holderPicker(_ entity: CardEntity) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            EyebrowText("PRESENTATION", color: .nobleMuted)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Spacing.s) {
+                    ForEach(HolderType.allCases, id: \.self) { holder in
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            entity.holderType = holder
+                            try? CardStore.context.save()
+                        } label: {
+                            NoblePill(
+                                holder.pillLabel,
+                                style: entity.holderType == holder ? .filledOrange : .outlined
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
     /// D4 made visible: while identification/pricing aren't wired (S5–S6),
     /// say so — never a number without a source.
     private var pricingPlaceholder: some View {
@@ -414,8 +440,10 @@ struct CardDetailView: View {
             HStack(spacing: Spacing.s) {
                 NoblePill(entity.holderType.pillLabel, style: .filledOrange)
                 NoblePill("3D SCAN", style: .filledYellow)
-                if entity.usedCropFallback {
+                if entity.qualityState == .needsRetake || entity.usedCropFallback {
                     NoblePill("RECAPTURE SUGGESTED", style: .outlined)
+                } else if entity.qualityState == .needsRescue {
+                    NoblePill("REVIEW CROP", style: .outlined)
                 }
             }
         } else {

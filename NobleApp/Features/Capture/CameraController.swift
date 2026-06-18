@@ -5,16 +5,39 @@ import UIKit
 
 /// Camera for the free-photo flow: live preview + a high-quality still burst.
 /// No live frame analysis (precision happens in post-processing).
+///
+/// `@MainActor`: the `@Observable` state (`permissionStatus`, `isConfigured`,
+/// `videoFieldOfView`) is read on the main actor by SwiftUI and the capture
+/// view-model, so its mutations must be main-isolated too — otherwise an off-main
+/// write (a nonisolated `async` method resumes on the cooperative pool after
+/// `await`) is a data race that can drop the observation and leave the permission
+/// UI stale on device. The blocking AVCaptureSession work stays off-main inside
+/// `Task.detached`.
+@MainActor
 @Observable
 final class CameraController: NSObject {
     nonisolated let session = AVCaptureSession()
     nonisolated let photoOutput = AVCapturePhotoOutput()
+    nonisolated let videoOutput = AVCaptureVideoDataOutput()
 
     var permissionStatus: AVAuthorizationStatus = .notDetermined
     var isConfigured: Bool = false
 
     @ObservationIgnored private var captureDevice: AVCaptureDevice?
     private var photoContinuation: CheckedContinuation<UIImage, Error>?
+    @ObservationIgnored private let analysisQueue = DispatchQueue(label: "noble.camera.analysis", qos: .userInitiated)
+    @ObservationIgnored private lazy var frameAnalyzer = FrameAnalyzer { [weak self] analysis in
+        Task { @MainActor in
+            self?.onAnalysis?(analysis)
+        }
+    }
+
+    @ObservationIgnored var onAnalysis: ((LiveCaptureAnalysis) -> Void)?
+
+    /// The active format's horizontal field of view (degrees), captured at
+    /// configuration time. Feeds metric aspect recovery in rectification; nil
+    /// when unavailable (e.g. Simulator) ⇒ the rectifier keeps its canonical snap.
+    @ObservationIgnored private(set) var videoFieldOfView: Float?
 
     /// Spacing between burst frames. Wider (vs. the old 120 ms) so the natural
     /// hand micro-movement over the ~0.5s burst shifts the viewing angle enough
@@ -22,6 +45,7 @@ final class CameraController: NSObject {
     /// min-composite then removes it (it can only remove specular that moves).
     /// AF/AE/AWB stay locked, so the frames are still radiometrically mergeable.
     @ObservationIgnored private let burstIntervalMillis = 240
+    @ObservationIgnored private let captureZoomFactor: CGFloat = 1.25
 
     override init() {
         super.init()
@@ -42,7 +66,11 @@ final class CameraController: NSObject {
     private func configureAndStart() async {
         let session = self.session
         let photoOutput = self.photoOutput
+        let videoOutput = self.videoOutput
+        let frameAnalyzer = self.frameAnalyzer
+        let analysisQueue = self.analysisQueue
         let alreadyConfigured = self.isConfigured
+        let captureZoomFactor = self.captureZoomFactor
 
         let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
         self.captureDevice = device
@@ -58,9 +86,15 @@ final class CameraController: NSObject {
                 {
                     session.addInput(input)
 
-                    // Continuous AF/AE keeps the close-up card sharp while
-                    // framing; the burst locks them just before firing.
+                    // Use the wide lens with a modest optical/digital crop. This
+                    // asks the user to hold the phone a bit higher, which reduces
+                    // perspective distortion and avoids the ultra-close macro look.
                     if (try? device.lockForConfiguration()) != nil {
+                        let zoom = min(
+                            max(captureZoomFactor, device.minAvailableVideoZoomFactor),
+                            device.maxAvailableVideoZoomFactor
+                        )
+                        device.videoZoomFactor = zoom
                         if device.isFocusModeSupported(.continuousAutoFocus) {
                             device.focusMode = .continuousAutoFocus
                         }
@@ -84,6 +118,20 @@ final class CameraController: NSObject {
                     }
                 }
 
+                if session.canAddOutput(videoOutput) {
+                    videoOutput.alwaysDiscardsLateVideoFrames = true
+                    videoOutput.videoSettings = [
+                        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+                    ]
+                    videoOutput.setSampleBufferDelegate(frameAnalyzer, queue: analysisQueue)
+                    session.addOutput(videoOutput)
+                    if let connection = videoOutput.connection(with: .video),
+                       connection.isVideoRotationAngleSupported(90)
+                    {
+                        connection.videoRotationAngle = 90
+                    }
+                }
+
                 session.commitConfiguration()
             }
 
@@ -91,6 +139,14 @@ final class CameraController: NSObject {
                 session.startRunning()
             }
         }.value
+
+        // Read the lens FOV AFTER the session is configured, so it reflects the
+        // committed .photo active format (and thus the delivered still), not the
+        // pre-config default. Feeds metric aspect recovery; robust to a sizeable
+        // estimate error, and gated to well-conditioned poses downstream.
+        if let fov = device?.activeFormat.videoFieldOfView, fov > 0 {
+            self.videoFieldOfView = fov
+        }
 
         self.isConfigured = true
     }

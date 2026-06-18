@@ -7,6 +7,7 @@ final class CaptureFlowTests: XCTestCase {
         let flow = CaptureFlowViewModel()
         XCTAssertEqual(flow.phase, .aiming)
         XCTAssertEqual(flow.side, .front)
+        XCTAssertEqual(flow.captureMode, .frontAndBack)
         XCTAssertNil(flow.frontPreview)
         XCTAssertNil(flow.result)
     }
@@ -19,6 +20,18 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertNil(flow.result)
         flow.startBackCapture()
         XCTAssertEqual(flow.phase, .aiming)
+    }
+
+    func testFlowHasNoManualAdjustPhases() {
+        // The manual corner-adjust step is gone — the flow goes straight from
+        // capture to automatic processing. This exhaustive switch is a compile-time
+        // lock: re-introducing a `.preparing`/`.adjustFront`/`.adjustBack` case
+        // would break it.
+        let phase: CaptureFlowViewModel.Phase = .flipPrompt
+        switch phase {
+        case .aiming, .capturing, .flipPrompt:
+            break
+        }
     }
 
     func testResetFlowReturnsToAimingFront() {
@@ -38,5 +51,12 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertEqual(HolderType.toploader.rawValue, "toploader")
         XCTAssertEqual(HolderType.oneTouch.rawValue, "oneTouch")
         XCTAssertEqual(HolderType.gradedSlab.rawValue, "gradedSlab")
+    }
+
+    func testCaptureModeContract() {
+        XCTAssertEqual(CaptureMode.frontOnly.rawValue, "frontOnly")
+        XCTAssertEqual(CaptureMode.frontAndBack.rawValue, "frontAndBack")
+        XCTAssertEqual(CaptureMode.frontOnly.displayName, "FRONT ONLY")
+        XCTAssertEqual(CaptureMode.frontAndBack.displayName, "FRONT + BACK")
     }
 }

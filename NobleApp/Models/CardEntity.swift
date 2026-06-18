@@ -68,6 +68,7 @@ final class CardEntity {
     var createdAt: Date
 
     // Capture
+    var captureModeRaw: String = CaptureMode.frontAndBack.rawValue
     var holderTypeRaw: String
     var frontImagePath: String
     var backImagePath: String?
@@ -89,6 +90,13 @@ final class CardEntity {
     /// Estimated card corner radius as a fraction of the short side
     /// (0…~0.06); drives the rounded-rect geometry. 0 = sharp/vintage.
     var cornerRadiusFraction: Double = 0
+    /// Objective reports from live capture + processing. JSON keeps this v1
+    /// calibration surface flexible without schema churn for every threshold.
+    var frontCaptureQualityJSON: Data?
+    var backCaptureQualityJSON: Data?
+    var frontProcessingQualityJSON: Data?
+    var backProcessingQualityJSON: Data?
+    var qualityStateRaw: String = CaptureQualityState.accepted.rawValue
 
     /// Identification (S5)
     var identificationStatusRaw: String
@@ -141,6 +149,11 @@ final class CardEntity {
         set { self.holderTypeRaw = newValue.rawValue }
     }
 
+    var captureMode: CaptureMode {
+        get { CaptureMode(rawValue: self.captureModeRaw) ?? .frontAndBack }
+        set { self.captureModeRaw = newValue.rawValue }
+    }
+
     var identificationStatus: IdentificationStatus {
         get { IdentificationStatus(rawValue: self.identificationStatusRaw) ?? .pending }
         set { self.identificationStatusRaw = newValue.rawValue }
@@ -149,6 +162,11 @@ final class CardEntity {
     var finish: CardFinish {
         get { CardFinish(rawValue: self.finishRaw) ?? .base }
         set { self.finishRaw = newValue.rawValue }
+    }
+
+    var qualityState: CaptureQualityState {
+        get { CaptureQualityState(rawValue: self.qualityStateRaw) ?? .accepted }
+        set { self.qualityStateRaw = newValue.rawValue }
     }
 
     /// Display name for headers while identification is pending.

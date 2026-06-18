@@ -85,6 +85,20 @@ enum TextureEnhancer {
         return UIImage(cgImage: out, scale: 1, orientation: .up)
     }
 
+    /// Texture path for the interactive 3D viewer. It intentionally preserves
+    /// the captured card surface: no global sharpening, no saturation/contrast
+    /// pop, no highlight rolloff. The renderer can add foil/plastic effects as
+    /// separate lighting, but the base art must remain faithful.
+    static func viewerFaithful(_ image: UIImage) -> UIImage? {
+        guard let normalized = image.normalizedUp(), let cg = normalized.cgImage else { return nil }
+        let ci = CIImage(cgImage: cg)
+        let rect = CGRect(x: 0, y: 0, width: cg.width, height: cg.height)
+        guard let out = ciContext.createCGImage(
+            ci, from: rect, format: .RGBA8, colorSpace: self.srgb
+        ) else { return nil }
+        return UIImage(cgImage: out, scale: 1, orientation: .up)
+    }
+
     // MARK: — White balance (near-neutral / white-patch reference)
 
     /// Neutralizes a mild colour cast using the brightest LOW-CHROMA pixels as

@@ -5,7 +5,7 @@ import Foundation
 /// TOP-LEFT origin (y grows downward), corners ordered TL, TR, BR, BL.
 /// Vision delivers bottom-left-origin points; convert at the boundary
 /// (see `init(visionPoints:)`) so everything downstream shares one space.
-struct CardQuad: Equatable {
+struct CardQuad: Codable, Equatable {
     var topLeft: CGPoint
     var topRight: CGPoint
     var bottomRight: CGPoint
@@ -127,6 +127,36 @@ struct CardQuad: Equatable {
             acc + hypot(pair.0.x - pair.1.x, pair.0.y - pair.1.y)
         }
         return total / 4
+    }
+
+    /// Expands the quad a small amount away from its centroid. This is used for
+    /// manual rescue only: if the user's points land a few pixels inside the
+    /// physical edge, downstream rectification gets protective source context
+    /// instead of silently cutting card border.
+    func expandedOutward(by fraction: CGFloat, clampedTo bounds: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> CardQuad {
+        guard fraction.isFinite, fraction > 0 else { return self }
+        let center = CGPoint(
+            x: self.corners.reduce(CGFloat(0)) { $0 + $1.x } / 4,
+            y: self.corners.reduce(CGFloat(0)) { $0 + $1.y } / 4
+        )
+
+        func expand(_ point: CGPoint) -> CGPoint {
+            let expanded = CGPoint(
+                x: center.x + (point.x - center.x) * (1 + fraction),
+                y: center.y + (point.y - center.y) * (1 + fraction)
+            )
+            return CGPoint(
+                x: min(bounds.maxX, max(bounds.minX, expanded.x)),
+                y: min(bounds.maxY, max(bounds.minY, expanded.y))
+            )
+        }
+
+        return CardQuad(
+            topLeft: expand(self.topLeft),
+            topRight: expand(self.topRight),
+            bottomRight: expand(self.bottomRight),
+            bottomLeft: expand(self.bottomLeft)
+        )
     }
 
     /// Scales normalized corners into a pixel space of the given size
