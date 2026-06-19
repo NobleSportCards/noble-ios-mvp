@@ -90,7 +90,10 @@ enum OpenCVCardPipeline {
     /// unavailable or no confident quad is found — the caller then falls back to
     /// the Vision/CoreImage pipeline (never a regression).
     static func rectify(
-        _ image: UIImage, videoFieldOfView fov: Float?, outHeight: CGFloat = 2100
+        _ image: UIImage,
+        videoFieldOfView fov: Float?,
+        outHeight: CGFloat = 2100,
+        gutter: CGFloat = PerspectiveRectifier.gutterMargin
     ) -> Rectification? {
         guard self.isAvailable,
               let normalized = image.normalizedUp(), let cg = normalized.cgImage
@@ -114,7 +117,7 @@ enum OpenCVCardPipeline {
             corners: portraitCorners,
             aspect: aspect,
             outHeight: Double(outHeight),
-            gutter: Double(PerspectiveRectifier.gutterMargin)
+            gutter: Double(gutter)
         ) else { return nil }
 
         return Rectification(image: warped, cornersPx: pts, aspect: CGFloat(aspect))

@@ -71,13 +71,13 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
 // MeshPhysicalMaterial transmission needs sRGB output + tone mapping to look
 // like real acrylic. Without these, the clear-plastic case reads as washed-out
-// alpha rather than refractive glass. Exposure is lifted modestly (1.05 → 1.12)
+// alpha rather than refractive glass. Exposure is lifted modestly (1.05 → 1.04)
 // for vividness — most of the "pop" comes from un-dimming the card under the case
 // and a richer env map, so light/cream-bordered cards don't blow out. ACESFilmic
 // still tames foil/holo highlights from clipping. (Device-tunable.)
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.toneMappingExposure = 1.04;
 
 const scene = new THREE.Scene();
 
@@ -102,13 +102,13 @@ function makeProceduralEnvMap() {
   c.width = 1024; c.height = 512;
   const ctx = c.getContext('2d');
 
-  // Brighter studio gradient (mid greys lifted) so reflections add life and the
-  // card's diffuse colour reads richer, without washing the dark backdrop out.
+  // Quiet studio gradient. Keep the environment useful for plastic/edge
+  // reflections, but avoid a strong top-to-bottom wash over the card preview.
   const sky = ctx.createLinearGradient(0, 0, 0, c.height);
-  sky.addColorStop(0.00, '#0a0a0c');
-  sky.addColorStop(0.40, '#34343c');
-  sky.addColorStop(0.55, '#3c3c44');
-  sky.addColorStop(1.00, '#050506');
+  sky.addColorStop(0.00, '#09090a');
+  sky.addColorStop(0.40, '#232329');
+  sky.addColorStop(0.55, '#28282e');
+  sky.addColorStop(1.00, '#060607');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, c.width, c.height);
 
@@ -116,7 +116,7 @@ function makeProceduralEnvMap() {
   // acrylic and foils as the card tilts.
   const box = ctx.createLinearGradient(c.width * 0.34, 0, c.width * 0.5, 0);
   box.addColorStop(0, 'rgba(255,255,255,0)');
-  box.addColorStop(0.5, 'rgba(255,250,242,0.55)');
+  box.addColorStop(0.5, 'rgba(255,250,242,0.24)');
   box.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = box;
   ctx.fillRect(c.width * 0.30, c.height * 0.08, c.width * 0.16, c.height * 0.84);
@@ -128,8 +128,8 @@ function makeProceduralEnvMap() {
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, c.width, c.height);
   }
-  spot(c.width * 0.28, c.height * 0.30, 150, 'rgba(255, 232, 204, 0.42)');
-  spot(c.width * 0.74, c.height * 0.38, 120, 'rgba(206, 224, 255, 0.30)');
+  spot(c.width * 0.28, c.height * 0.30, 150, 'rgba(255, 232, 204, 0.18)');
+  spot(c.width * 0.74, c.height * 0.38, 120, 'rgba(206, 224, 255, 0.12)');
 
   const tex = new THREE.CanvasTexture(c);
   tex.mapping = THREE.EquirectangularReflectionMapping;
@@ -312,7 +312,7 @@ function loadRealCardTexture(url) {
         texture.wrapS = THREE.ClampToEdgeWrapping;
         texture.wrapT = THREE.ClampToEdgeWrapping;
         texture.anisotropy = 1;
-        resolve(texture);
+        resolve(applyCapturedCardDisplayGrade(texture));
       },
       undefined,
       reject
@@ -330,6 +330,117 @@ function configureRealTexture(texture) {
   texture.anisotropy = 1;
   texture.needsUpdate = true;
   return texture;
+}
+
+// Display-only grade for already-saved scans. This lives in the viewer instead
+// of the capture pipeline so existing cards improve without a new scan, while
+// the persisted source texture remains untouched. It is deliberately modest:
+// enough to undo the "paper/cardstock" flatness from phone lighting, but not a
+// stylized filter that would change the card's identity.
+const CAPTURED_CARD_DISPLAY_GRADE = {
+  brightness: 1.0,
+  contrast: 1.06,
+  saturation: 1.12,
+  vibrance: 0.18,
+  verticalBalanceStrength: 0.34,
+  verticalBalanceLimit: 0.065,
+};
+
+function applyCapturedCardDisplayGrade(texture) {
+  const image = texture?.image;
+  const w = image?.naturalWidth || image?.width || 0;
+  const h = image?.naturalHeight || image?.height || 0;
+  if (!image || w < 2 || h < 2) return texture;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(image, 0, 0, w, h);
+
+  const img = ctx.getImageData(0, 0, w, h);
+  const data = img.data;
+  const sat = CAPTURED_CARD_DISPLAY_GRADE.saturation;
+  const vib = CAPTURED_CARD_DISPLAY_GRADE.vibrance;
+  const con = CAPTURED_CARD_DISPLAY_GRADE.contrast;
+  const bri = CAPTURED_CARD_DISPLAY_GRADE.brightness;
+  const verticalFactors = computeVerticalBalanceFactors(data, w, h);
+
+  function gradeChannel(value, luma, saturationScale) {
+    const saturated = luma + (value - luma) * saturationScale;
+    const contrasted = (saturated - 0.5) * con + 0.5;
+    return Math.max(0, Math.min(1, contrasted * bri));
+  }
+
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3];
+    if (a === 0) continue;
+    const r = data[i] / 255;
+    const g = data[i + 1] / 255;
+    const b = data[i + 2] / 255;
+    const factor = verticalFactors ? verticalFactors[Math.floor(i / 4 / w)] : 1;
+    const balancedR = Math.max(0, Math.min(1, r * factor));
+    const balancedG = Math.max(0, Math.min(1, g * factor));
+    const balancedB = Math.max(0, Math.min(1, b * factor));
+    const luma = 0.2126 * balancedR + 0.7152 * balancedG + 0.0722 * balancedB;
+    const chroma = Math.max(balancedR, balancedG, balancedB) - Math.min(balancedR, balancedG, balancedB);
+    const saturationScale = sat + vib * (1 - Math.min(1, chroma * 2.2));
+    data[i] = Math.round(gradeChannel(balancedR, luma, saturationScale) * 255);
+    data[i + 1] = Math.round(gradeChannel(balancedG, luma, saturationScale) * 255);
+    data[i + 2] = Math.round(gradeChannel(balancedB, luma, saturationScale) * 255);
+  }
+
+  ctx.putImageData(img, 0, 0);
+  texture.dispose?.();
+  return configureRealTexture(new THREE.CanvasTexture(canvas));
+}
+
+function computeVerticalBalanceFactors(data, w, h) {
+  const strength = CAPTURED_CARD_DISPLAY_GRADE.verticalBalanceStrength;
+  const limit = CAPTURED_CARD_DISPLAY_GRADE.verticalBalanceLimit;
+  if (!strength || !limit || w < 16 || h < 16) return null;
+
+  const rowLuma = new Float32Array(h);
+  const rowCount = new Uint32Array(h);
+  let totalLuma = 0;
+  let totalCount = 0;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (data[i + 3] <= 16) continue;
+      const r = data[i] / 255;
+      const g = data[i + 1] / 255;
+      const b = data[i + 2] / 255;
+      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (luma < 0.05 || luma > 0.98) continue;
+      rowLuma[y] += luma;
+      rowCount[y] += 1;
+      totalLuma += luma;
+      totalCount += 1;
+    }
+  }
+
+  if (totalCount < w * h * 0.04) return null;
+  const global = totalLuma / totalCount;
+  const rowAvg = new Float32Array(h);
+  for (let y = 0; y < h; y++) {
+    rowAvg[y] = rowCount[y] > 0 ? rowLuma[y] / rowCount[y] : global;
+  }
+
+  const radius = Math.max(8, Math.round(h * 0.085));
+  const prefix = new Float32Array(h + 1);
+  for (let y = 0; y < h; y++) prefix[y + 1] = prefix[y] + rowAvg[y];
+
+  const factors = new Float32Array(h);
+  for (let y = 0; y < h; y++) {
+    const from = Math.max(0, y - radius);
+    const to = Math.min(h - 1, y + radius);
+    const smooth = (prefix[to + 1] - prefix[from]) / (to - from + 1);
+    const rawFactor = 1 + (global / Math.max(0.01, smooth) - 1) * strength;
+    factors[y] = Math.max(1 - limit, Math.min(1 + limit, rawFactor));
+  }
+  return factors;
 }
 
 // Persisted cutout PNGs may carry a few fully transparent pixels around the
@@ -424,30 +535,63 @@ if (backPreflipped) {
 }
 
 // === Materials ===
-// The captured art itself is rendered faithfully: no tone mapping, no PBR grade
-// baked into the pixels. Holder/plastic can be physical; foil/PBR effects should
-// live in separate overlays so they never "age" or dull the base texture.
+// The persisted captured art stays untouched; the viewer applies a modest
+// display grade at render time. The artwork itself is drawn unlit so the 3D
+// lights cannot mute its colour; a separate, very low-opacity sheen layer gives
+// the card its real coated finish without whitening the printed art.
 const FINISHES = {
-  base:      { roughness: 0.58, clearcoat: 0.0,  envMapIntensity: 0.55, iridescence: 0.0 },
-  chrome:    { roughness: 0.28, clearcoat: 0.8,  envMapIntensity: 0.95, iridescence: 0.0 },
-  prizm:     { roughness: 0.26, clearcoat: 0.85, envMapIntensity: 1.0,  iridescence: 0.35 },
-  refractor: { roughness: 0.20, clearcoat: 1.0,  envMapIntensity: 1.1,  iridescence: 0.6 },
-  holo:      { roughness: 0.18, clearcoat: 1.0,  envMapIntensity: 1.3,  iridescence: 1.0 },
+  base:      { sheenOpacity: 0.040 },
+  chrome:    { sheenOpacity: 0.060 },
+  prizm:     { sheenOpacity: 0.070 },
+  refractor: { sheenOpacity: 0.082 },
+  holo:      { sheenOpacity: 0.095 },
 };
 const finishCfg = FINISHES[finish] || FINISHES.base;
 
-// The card keeps (nearly) its full finish even under a case — the clearer
-// acrylic below no longer needs the card pre-dimmed, so colour stays vivid
-// rather than greyed-out through the plastic.
-const frontMaterial = new THREE.MeshBasicMaterial({
-  map: frontTexture,
-  toneMapped: false,
-});
+function makeCardFaceMaterial(texture) {
+  return new THREE.MeshBasicMaterial({
+    map: texture,
+    color: 0xffffff,
+    toneMapped: false,
+  });
+}
 
-const backMaterial = new THREE.MeshBasicMaterial({
-  map: backTexture,
-  toneMapped: false,
-});
+function makeCardSheenMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      opacity: { value: finishCfg.sheenOpacity },
+    },
+    vertexShader: `
+      varying vec3 vNormal;
+      varying vec3 vViewPosition;
+      void main() {
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        vViewPosition = -mvPosition.xyz;
+        vNormal = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform float opacity;
+      varying vec3 vNormal;
+      varying vec3 vViewPosition;
+      void main() {
+        vec3 n = normalize(vNormal);
+        vec3 v = normalize(vViewPosition);
+        float edgeSheen = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 3.2);
+        float alpha = opacity * edgeSheen;
+        gl_FragColor = vec4(1.0, 1.0, 1.0, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+}
+
+const frontMaterial = makeCardFaceMaterial(frontTexture);
+const backMaterial = makeCardFaceMaterial(backTexture);
 
 // Cutout textures carry a transparent background + rounded corners. Use
 // alphaTest WITHOUT transparent=true so the card is treated as OPAQUE: it (a)
@@ -464,7 +608,6 @@ if (backHasCutout) {
   backMaterial.alphaTest = 0.55;
 }
 
-// Cream-paper edges so the card reads as real stock from the side.
 // The card's thin side edge. A DARK neutral (real cardstock edge) that barely
 // catches the env — a cream/white edge here was the "white border" the user saw
 // framing the card. Through the clear plastic it now reads as a hairline edge.
@@ -574,6 +717,31 @@ const caseH = holder.hasCase ? cardH + holder.margin * 2 : 0;
 const paneD = holder.paneD || 0;
 const gap = holder.gap || 0;
 
+function makeCardSheenGeometry() {
+  const r = hasCutout ? Math.max(0.0001, Math.min(cardW, cardH) * cornerRFrac) : 0;
+  if (r > 0) {
+    return new THREE.ShapeGeometry(buildRoundedRectShape(cardW, cardH, r), 24);
+  }
+  return new THREE.PlaneGeometry(cardW, cardH);
+}
+
+function addCardSheenLayers(parent) {
+  if (!finishCfg.sheenOpacity || finishCfg.sheenOpacity <= 0) return;
+
+  const offset = holder.cardD / 2 + 0.0008;
+  const frontSheen = new THREE.Mesh(makeCardSheenGeometry(), makeCardSheenMaterial());
+  frontSheen.position.z = offset;
+  frontSheen.renderOrder = 0.15;
+
+  const backSheen = new THREE.Mesh(makeCardSheenGeometry(), makeCardSheenMaterial());
+  backSheen.position.z = -offset;
+  backSheen.rotation.y = Math.PI;
+  backSheen.renderOrder = 0.15;
+
+  parent.add(frontSheen);
+  parent.add(backSheen);
+}
+
 if (holder.hasCase && holderType === 'toploader') {
   // REAL toploader: two thin clear panes (front + back) covering the whole face,
   // joined by a 3-sided sidewall with an OPEN TOP — the slot a card slides into.
@@ -593,13 +761,13 @@ if (holder.hasCase && holderType === 'toploader') {
   const paneMaterial = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     metalness: 0.0,
-    roughness: 0.08,
+    roughness: 0.10,
     transparent: true,
-    opacity: 0.12,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
-    reflectivity: 0.6,
-    envMapIntensity: 0.8,
+    opacity: 0.055,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.10,
+    reflectivity: 0.36,
+    envMapIntensity: 0.35,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
@@ -609,13 +777,13 @@ if (holder.hasCase && holderType === 'toploader') {
   const wallMaterial = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     metalness: 0.0,
-    roughness: 0.10,
+    roughness: 0.12,
     transparent: true,
-    opacity: 0.18,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
-    reflectivity: 0.65,
-    envMapIntensity: 1.05,
+    opacity: 0.14,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.10,
+    reflectivity: 0.45,
+    envMapIntensity: 0.70,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
@@ -678,9 +846,9 @@ if (holder.hasCase && holderType === 'toploader') {
     ior: 1.49,
     attenuationColor: 0xffffff,
     attenuationDistance: 14.0,
-    clearcoat: 0.6,
-    clearcoatRoughness: 0.18,
-    envMapIntensity: 0.85,
+    clearcoat: 0.42,
+    clearcoatRoughness: 0.22,
+    envMapIntensity: 0.55,
     normalMap: makeSlabSideNormalMap(),
     normalScale: new THREE.Vector2(0.22, 0.22),
     side: THREE.DoubleSide,
@@ -719,6 +887,7 @@ if (hasCutout) {
   ]);
 }
 cardMesh.renderOrder = 0;
+addCardSheenLayers(cardMesh);
 // Center the card in the air gap (the gap is centered on z=0): clear plastic and
 // its surface sheen sit BOTH in front of and behind the art, and the ~ (gap-cardD)/2
 // of air behind leaves room for the contact shadow to read on the back pane — the

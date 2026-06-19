@@ -2,16 +2,15 @@ import SwiftUI
 import UIKit
 
 struct MainView: View {
+    @StateObject private var scanProcessing = ScanProcessingCenter.shared
     @State private var selectedTab: MainTab = MainView.initialTab()
     @State private var showCamera = false
-    @State private var captureResult: CaptureResult?
+    @State private var showProcessing = false
     @State private var scannedEntity: CardEntity?
     /// Staged across cover transitions so each handoff (camera → processing,
     /// processing → detail) happens after the previous cover fully dismisses
     /// — never two full-screen covers animating at once, and no timers.
     @State private var pendingCapture: CaptureResult?
-    @State private var pendingScanned: CardEntity?
-    @State private var reopenCameraAfterProcessing = false
     @State private var showCardDetail: CardMock?
     @State private var showPortfolio = false
     @State private var showAuction: AuctionListing?
@@ -50,10 +49,11 @@ struct MainView: View {
         }
         .fullScreenCover(isPresented: self.$showCamera, onDismiss: {
             // Hand off to processing only once the camera cover is fully
-            // gone (avoids two covers transitioning simultaneously).
+            // gone. The work continues from the shared processing center, so
+            // the user can keep browsing while the 3D assets are built.
             if let pending = self.pendingCapture {
                 self.pendingCapture = nil
-                self.captureResult = pending
+                self.scanProcessing.start(pending)
             }
         }) {
             CameraView(
@@ -64,28 +64,20 @@ struct MainView: View {
                 onDismiss: { self.showCamera = false }
             )
         }
-        // `item:` binds the processing screen's identity to this capture, so
-        // a parent state change can no longer re-mount it and re-fire its
-        // save pipeline (the duplicate-card bug). Completion stages the new
-        // entity and dismisses; the detail sheet opens from onDismiss.
-        .fullScreenCover(item: self.$captureResult, onDismiss: {
-            if let entity = self.pendingScanned {
-                self.pendingScanned = nil
-                self.scannedEntity = entity
-            } else if self.reopenCameraAfterProcessing {
-                self.reopenCameraAfterProcessing = false
-                self.showCamera = true
-            }
-        }) { result in
+        .fullScreenCover(isPresented: self.$showProcessing) {
             ProcessingView(
-                result: result,
+                center: self.scanProcessing,
                 onComplete: { entity in
-                    self.pendingScanned = entity
-                    self.captureResult = nil
+                    self.scannedEntity = entity
+                    self.showProcessing = false
+                    self.scanProcessing.clearCompleted()
                 },
                 onRetake: {
-                    self.reopenCameraAfterProcessing = true
-                    self.captureResult = nil
+                    self.showProcessing = false
+                    self.showCamera = true
+                },
+                onMinimize: {
+                    self.showProcessing = false
                 }
             )
         }
@@ -114,16 +106,33 @@ struct MainView: View {
         .fullScreenCover(isPresented: self.$showLive) {
             LiveDropView(onClose: { self.showLive = false })
         }
+        .overlay(alignment: .bottom) {
+            if let info = self.scanProcessing.bannerInfo, !self.showProcessing {
+                ScanProcessingStatusBanner(info: info) {
+                    self.openProcessingStatus()
+                }
+                .padding(.horizontal, Spacing.l)
+                .padding(.bottom, 86)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: self.scanProcessing.bannerInfo?.id)
         .task {
             if let hard = self.launchArgs.first(where: { $0.hasPrefix("--mock-hard-") }) {
                 // Device validation: real "hard" captures → REAL pipeline.
                 try? await Task.sleep(for: .milliseconds(300))
                 let index = Int(hard.dropFirst("--mock-hard-".count)) ?? 1
-                self.captureResult = CaptureResult.mockHard(index: index)
+                if let capture = CaptureResult.mockHard(index: index) {
+                    self.scanProcessing.start(capture)
+                    self.showProcessing = true
+                }
             } else if self.launchArgs.contains("--mock-capture") {
                 // Simulator validation: bundled photos → REAL pipeline.
                 try? await Task.sleep(for: .milliseconds(300))
-                self.captureResult = CaptureResult.mockFromBundle()
+                if let capture = CaptureResult.mockFromBundle() {
+                    self.scanProcessing.start(capture)
+                    self.showProcessing = true
+                }
             } else if self.launchArgs.contains("--show-card-detail") {
                 try? await Task.sleep(for: .milliseconds(300))
                 self.showCardDetail = MockDataProvider.cards[0]
@@ -140,6 +149,98 @@ struct MainView: View {
                 try? await Task.sleep(for: .milliseconds(300))
                 self.showLive = true
             }
+        }
+    }
+
+    private func openProcessingStatus() {
+        if let entity = self.scanProcessing.completedEntity {
+            self.scannedEntity = entity
+            self.scanProcessing.clearCompleted()
+        } else {
+            self.showProcessing = true
+        }
+    }
+}
+
+private struct ScanProcessingStatusBanner: View {
+    let info: ScanProcessingBannerInfo
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: self.onOpen) {
+            VStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    Image(systemName: self.iconName)
+                        .font(.system(size: 18, weight: .black))
+                        .foregroundStyle(self.iconColor)
+                        .frame(width: 26, height: 26)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(self.info.title)
+                            .font(.inter(12, weight: .black))
+                            .tracking(0.8)
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+
+                        Text(self.info.detail)
+                            .font(.inter(12, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.68))
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    Text(self.info.actionTitle)
+                        .font(.inter(11, weight: .black))
+                        .tracking(1.0)
+                        .foregroundStyle(Color.nobleBlack)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.nobleOrange)
+                        .clipShape(Capsule())
+                }
+
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.12))
+                        Capsule()
+                            .fill(Color.nobleOrange)
+                            .frame(width: geometry.size.width * self.info.progress)
+                    }
+                }
+                .frame(height: 3)
+            }
+            .padding(14)
+            .background(Color.nobleSurface.opacity(0.98))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
+            }
+            .shadow(color: Color.black.opacity(0.28), radius: 24, y: 10)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var iconName: String {
+        switch self.info.phase {
+        case .processing, .saving:
+            "cube.transparent"
+        case .readyForReview:
+            "checkmark.seal.fill"
+        case .completed:
+            "sparkles"
+        case .failed:
+            "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var iconColor: Color {
+        switch self.info.phase {
+        case .failed:
+            .red
+        default:
+            .nobleOrange
         }
     }
 }

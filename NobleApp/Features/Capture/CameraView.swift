@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Pro guided capture: the live guide helps framing, while the full-resolution
-/// processing pipeline decides whether the scan is accepted, rescued, or retaken.
+/// Stable guided capture: frame the card inside the fixed guide and tap the
+/// shutter. The full-resolution processing pipeline owns card-edge precision.
 struct CameraView: View {
     let onCaptured: (CaptureResult) -> Void
     let onDismiss: () -> Void
@@ -26,8 +26,6 @@ struct CameraView: View {
                 self.hintPill
                 self.modeSegment
                     .padding(.top, Spacing.m)
-                self.gateRow
-                    .padding(.top, Spacing.m)
                 Spacer()
                 self.shutterButton
                     .padding(.bottom, Spacing.xxl)
@@ -40,8 +38,8 @@ struct CameraView: View {
         }
         .animation(.smooth(duration: 0.25), value: self.flow.phase)
         .task {
+            self.flow.attach(to: self.controller, liveAnalysisEnabled: false)
             await self.controller.requestPermissionAndStart()
-            self.flow.attach(to: self.controller)
         }
         .onChange(of: self.flow.result?.id) { _, newID in
             if newID != nil, let result = flow.result {
@@ -103,8 +101,8 @@ struct CameraView: View {
 
     private var hintPill: some View {
         EyebrowText(
-            self.flow.captureHint,
-            color: self.flow.liveAnalysis?.isCaptureReady == true ? .nobleSuccess : .white
+            self.flow.phase == .capturing ? "CAPTURING..." : "CENTER THE CARD · TAP TO CAPTURE",
+            color: .white
         )
             .padding(.horizontal, Spacing.m)
             .padding(.vertical, 6)
@@ -138,68 +136,21 @@ struct CameraView: View {
         .clipShape(Capsule())
     }
 
-    private var gateRow: some View {
-        let report = self.flow.liveAnalysis?.report ?? .empty
-        return HStack(spacing: 7) {
-            self.gateChip("LIGHT", pass: report.lightingPass)
-            self.gateChip("FOCUS", pass: report.focusPass)
-            self.gateChip("ANGLE", pass: report.anglePass)
-            self.gateChip("FRAME", pass: report.framingPass)
-            self.gateChip("GLARE", pass: report.glarePass)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func gateChip(_ label: String, pass: Bool) -> some View {
-        Text(label)
-            .font(.mono(9))
-            .foregroundStyle(pass ? Color.nobleBlack : Color.white.opacity(0.72))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 5)
-            .background(pass ? Color.nobleSuccess : Color.nobleBlack.opacity(0.62))
-            .clipShape(Capsule())
-    }
-
-    // MARK: — Framing guide (stable, non-blocking)
+    // MARK: — Framing guide (fixed, non-blocking)
 
     private var framingGuide: some View {
         GeometryReader { geo in
-            ZStack {
-                let cardAspect: CGFloat = 2.5 / 3.5
-                let w = min(geo.size.width * 0.82, geo.size.height * 0.6 * cardAspect)
-                let h = w / cardAspect
-                RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(
-                        Color.white.opacity(0.62),
-                        style: StrokeStyle(lineWidth: 3, lineCap: .round)
-                    )
-                    .frame(width: w, height: h)
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                    .shadow(color: .black.opacity(0.35), radius: 8)
-
-                if let analysis = self.flow.liveAnalysis, let quad = analysis.quad {
-                    let points = AspectFillMapper.viewPoints(
-                        fromQuad: quad,
-                        imageSize: analysis.imageSize,
-                        viewSize: geo.size
-                    )
-                    Path { path in
-                        guard let first = points.first else { return }
-                        path.move(to: first)
-                        points.dropFirst().forEach { path.addLine(to: $0) }
-                        path.closeSubpath()
-                    }
-                    .stroke(
-                        analysis.isCaptureReady ? Color.nobleSuccess : Color.nobleOrange,
-                        style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)
-                    )
-                    .shadow(
-                        color: (analysis.isCaptureReady ? Color.nobleSuccess : Color.nobleOrange).opacity(0.55),
-                        radius: 10
-                    )
-                    .animation(.easeOut(duration: 0.18), value: analysis.quad)
-                }
-            }
+            let cardAspect: CGFloat = 2.5 / 3.5
+            let w = min(geo.size.width * 0.82, geo.size.height * 0.6 * cardAspect)
+            let h = w / cardAspect
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(
+                    Color.white.opacity(0.85),
+                    style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [12, 9])
+                )
+                .frame(width: w, height: h)
+                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                .shadow(color: .black.opacity(0.35), radius: 8)
         }
         .allowsHitTesting(false)
         .ignoresSafeArea()

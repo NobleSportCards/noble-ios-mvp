@@ -1,23 +1,60 @@
 import Foundation
 import UIKit
 
+struct CardProcessingProgressUpdate: Equatable {
+    let fraction: Double
+    let title: String
+    let detail: String
+
+    init(_ fraction: Double, _ title: String, detail: String) {
+        self.fraction = min(1, max(0, fraction))
+        self.title = title
+        self.detail = detail
+    }
+}
+
 enum CardProcessingPipeline {
+    typealias ProgressHandler = (CardProcessingProgressUpdate) async -> Void
+
     static func process(_ capture: CaptureResult) -> ProcessedCardAsset {
         self.processLocal(capture)
     }
 
     static func processCloudPreferred(
         _ capture: CaptureResult,
-        cloudService: CloudCardProcessingService? = CloudCardProcessingService.configured()
+        cloudService: CloudCardProcessingService? = CloudCardProcessingService.configured(),
+        progress: ProgressHandler? = nil
     ) async -> ProcessedCardAsset {
+        await progress?(.init(
+            0.04,
+            "LOADING CAPTURE",
+            detail: Self.captureDetail(capture)
+        ))
+
         guard let cloudService else {
-            return await self.processLocalDetached(capture)
+            return await self.processLocalDetached(capture, progress: progress)
         }
 
         do {
-            return try await cloudService.process(capture)
+            await progress?(.init(
+                0.12,
+                "PREPARING SERVER PROCESSING",
+                detail: Self.captureDetail(capture)
+            ))
+            let asset = try await cloudService.process(capture)
+            await progress?(.init(
+                0.72,
+                "RECEIVED PROCESSED TEXTURES",
+                detail: Self.assetDetail(asset)
+            ))
+            return asset
         } catch {
-            return await self.processLocalDetached(capture)
+            await progress?(.init(
+                0.16,
+                "PROCESSING ON DEVICE",
+                detail: "Using local reconstruction for this scan."
+            ))
+            return await self.processLocalDetached(capture, progress: progress)
         }
     }
 
@@ -59,10 +96,76 @@ enum CardProcessingPipeline {
         )
     }
 
-    private static func processLocalDetached(_ capture: CaptureResult) async -> ProcessedCardAsset {
-        await Task.detached(priority: .userInitiated) {
-            self.processLocal(capture)
+    private static func processLocalDetached(
+        _ capture: CaptureResult,
+        progress: ProgressHandler?
+    ) async -> ProcessedCardAsset {
+        let priority = Task.currentPriority
+        return await Task.detached(priority: priority) {
+            await self.processLocalInstrumented(capture, progress: progress)
         }.value
+    }
+
+    private static func processLocalInstrumented(
+        _ capture: CaptureResult,
+        progress: ProgressHandler?
+    ) async -> ProcessedCardAsset {
+        let hasBack = capture.mode == .frontAndBack && capture.back != nil
+        let frontSpan = hasBack ? 0.30 : 0.56
+        let backSpan = 0.28
+
+        let front = await self.processSide(
+            capture.front,
+            holderType: capture.holderType,
+            liveQuadHint: capture.frontQuadHint,
+            manualQuadHint: capture.frontManualQuadHint,
+            progress: progress,
+            sideName: "FRONT",
+            start: 0.14,
+            span: frontSpan
+        )
+
+        let back: SideResult?
+        if let backOutput = capture.back {
+            back = await self.processSide(
+                backOutput,
+                holderType: capture.holderType,
+                liveQuadHint: backOutput.quadHint,
+                manualQuadHint: capture.backManualQuadHint,
+                progress: progress,
+                sideName: "BACK",
+                start: 0.46,
+                span: backSpan
+            )
+        } else {
+            back = nil
+        }
+
+        await progress?(.init(
+            0.76,
+            "CHECKING CARD EDGE",
+            detail: Self.assetDetail(front: front, back: back)
+        ))
+
+        let diagnosticBundle = DiagnosticBundle(
+            selectedFrameIndex: front.report.selectedFrameIndex,
+            frontReport: front.report,
+            backReport: back?.report,
+            createdAt: .now
+        )
+
+        return ProcessedCardAsset(
+            originalFront: front.original,
+            rectifiedFront: front.texture,
+            originalBack: back?.original,
+            rectifiedBack: back?.texture,
+            cutoutFront: front.cutout?.image,
+            cutoutBack: back?.cutout?.image,
+            cornerRadiusFraction: front.cutout?.cornerRadiusFraction ?? 0,
+            frontReport: front.report,
+            backReport: back?.report,
+            diagnosticBundle: diagnosticBundle
+        )
     }
 
     private struct SideResult {
@@ -86,13 +189,7 @@ enum CardProcessingPipeline {
         )
         let rectification = reduction.rectification
         let texture = TextureEnhancer.viewerFaithful(rectification.image) ?? rectification.image
-        let cutout = CardMatteService.makeCutout(
-            from: texture,
-            holderType: holderType,
-            cornerRadiusFraction: rectification.cornerRadiusFraction,
-            preciseCorners: rectification.preciseCorners,
-            segmentationPolygon: rectification.alphaPolygon
-        )
+        let cutout = self.makeCutout(from: texture, holderType: holderType, rectification: rectification)
 
         let report = self.makeProcessingReport(
             rectification: rectification,
@@ -105,6 +202,124 @@ enum CardProcessingPipeline {
             ?? texture
 
         return SideResult(original: original, texture: texture, cutout: cutout, report: report)
+    }
+
+    private static func processSide(
+        _ side: CaptureSideOutput,
+        holderType: HolderType,
+        liveQuadHint: CardQuad?,
+        manualQuadHint: CardQuad?,
+        progress: ProgressHandler?,
+        sideName: String,
+        start: Double,
+        span: Double
+    ) async -> SideResult {
+        func stage(_ offset: Double, _ title: String, detail: String) async {
+            await progress?(.init(start + span * offset, title, detail: detail))
+        }
+
+        await stage(
+            0,
+            "ALIGNING \(sideName) FRAMES",
+            detail: "\(side.frames.count) burst frames captured."
+        )
+        let reduction = GlareReducer.compositeRectifiedWithReport(
+            frames: side.frames,
+            liveQuadHint: liveQuadHint,
+            manualQuad: manualQuadHint,
+            videoFieldOfView: side.videoFieldOfView
+        )
+        let rectification = reduction.rectification
+
+        await stage(
+            0.46,
+            "REBUILDING \(sideName) GEOMETRY",
+            detail: "Selected frame \(reduction.selectedFrameIndex + 1) of \(max(1, side.frames.count))."
+        )
+        let texture = TextureEnhancer.viewerFaithful(rectification.image) ?? rectification.image
+
+        await stage(
+            0.68,
+            "PREPARING \(sideName) TEXTURE",
+            detail: "\(Int(texture.size.width.rounded())) x \(Int(texture.size.height.rounded())) texture prepared."
+        )
+
+        await stage(
+            0.72,
+            "REFINING \(sideName) EDGE",
+            detail: "Building the transparent preview from the detected outer border."
+        )
+        let cutout = self.makeCutout(from: texture, holderType: holderType, rectification: rectification)
+
+        await stage(
+            0.88,
+            "CHECKING \(sideName) CUTOUT",
+            detail: cutout == nil ? "Cutout needs review before saving." : "Transparent preview is ready."
+        )
+        let report = self.makeProcessingReport(
+            rectification: rectification,
+            cutout: cutout,
+            reduction: reduction
+        )
+        let original = side.frames[safe: reduction.selectedFrameIndex]?.normalizedUp()
+            ?? side.selectedFrame.normalizedUp()
+            ?? side.frames.first?.normalizedUp()
+            ?? texture
+
+        await stage(
+            1,
+            "\(sideName) READY",
+            detail: cutout == nil ? "Review the detected card edge." : "Card edge and texture prepared."
+        )
+
+        return SideResult(original: original, texture: texture, cutout: cutout, report: report)
+    }
+
+    private static func captureDetail(_ capture: CaptureResult) -> String {
+        let back = capture.back.map { " · Back \($0.frames.count)" } ?? ""
+        return "Front \(capture.front.frames.count)\(back) frames."
+    }
+
+    private static func assetDetail(_ asset: ProcessedCardAsset) -> String {
+        let frontSize = "\(Int(asset.rectifiedFront.size.width.rounded())) x \(Int(asset.rectifiedFront.size.height.rounded()))"
+        if let back = asset.rectifiedBack {
+            let backSize = "\(Int(back.size.width.rounded())) x \(Int(back.size.height.rounded()))"
+            return "Front \(frontSize) · Back \(backSize)."
+        }
+        return "Front \(frontSize)."
+    }
+
+    private static func assetDetail(front: SideResult, back: SideResult?) -> String {
+        let frontSize = "\(Int(front.texture.size.width.rounded())) x \(Int(front.texture.size.height.rounded()))"
+        if let back {
+            let backSize = "\(Int(back.texture.size.width.rounded())) x \(Int(back.texture.size.height.rounded()))"
+            return "Front \(frontSize) · Back \(backSize)."
+        }
+        return "Front \(frontSize)."
+    }
+
+    private static func makeCutout(
+        from texture: UIImage,
+        holderType: HolderType,
+        rectification: RectificationOutput
+    ) -> CardMatteService.Cutout? {
+        if rectification.boundaryFit?.candidate?.source == "opencvOuterCard",
+           let trusted = CardMatteService.makeTrustedRectifiedCutout(
+               from: texture,
+               cornerRadiusFraction: rectification.cornerRadiusFraction
+           )
+        {
+            return trusted
+        }
+
+        return CardMatteService.makeCutout(
+            from: texture,
+            holderType: holderType,
+            cornerRadiusFraction: rectification.cornerRadiusFraction,
+            preciseCorners: rectification.preciseCorners,
+            segmentationPolygon: rectification.alphaPolygon,
+            boundaryRefinement: .interactive
+        )
     }
 
     private static func makeProcessingReport(
@@ -166,7 +381,11 @@ enum CardProcessingPipeline {
             cornerRadiusFraction: Double(cutout?.cornerRadiusFraction ?? rectification.cornerRadiusFraction),
             aspect: aspect,
             cutoutSucceeded: cutout != nil,
-            fallbackReason: rectification.usedCropFallback ? "cropFallback" : nil,
+            fallbackReason: self.fallbackReason(
+                usedCropFallback: rectification.usedCropFallback,
+                boundaryReviewRequired: boundaryReviewRequired,
+                boundarySource: boundarySource
+            ),
             candidateSource: "\(boundarySource)|\(frameSource)",
             candidateScore: reduction.candidateScore,
             manualRescueRequired: manualRescue,
@@ -199,6 +418,16 @@ enum CardProcessingPipeline {
         default:
             return true
         }
+    }
+
+    static func fallbackReason(
+        usedCropFallback: Bool,
+        boundaryReviewRequired: Bool,
+        boundarySource: String
+    ) -> String? {
+        if usedCropFallback { return "cropFallback" }
+        if boundaryReviewRequired { return "boundaryReview:\(boundarySource)" }
+        return nil
     }
 
     private static func borderMetrics(

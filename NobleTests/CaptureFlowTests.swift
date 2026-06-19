@@ -59,4 +59,23 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertEqual(CaptureMode.frontOnly.displayName, "FRONT ONLY")
         XCTAssertEqual(CaptureMode.frontAndBack.displayName, "FRONT + BACK")
     }
+
+    func testProcessedReviewAlwaysOffersAcceptWhenAssetExists() {
+        for state in [CaptureQualityState.searching, .needsRetake, .needsRescue, .accepted] {
+            XCTAssertTrue(
+                ProcessingReviewActionPolicy.shouldShowAcceptAction(
+                    hasProcessedAsset: true,
+                    state: state
+                ),
+                "Review must keep ACCEPT SCAN visible for \(state.rawValue) once processing produced an asset."
+            )
+        }
+
+        XCTAssertFalse(
+            ProcessingReviewActionPolicy.shouldShowAcceptAction(
+                hasProcessedAsset: false,
+                state: .accepted
+            )
+        )
+    }
 }

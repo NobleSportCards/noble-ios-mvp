@@ -67,10 +67,11 @@ final class CameraController: NSObject {
         let session = self.session
         let photoOutput = self.photoOutput
         let videoOutput = self.videoOutput
-        let frameAnalyzer = self.frameAnalyzer
         let analysisQueue = self.analysisQueue
         let alreadyConfigured = self.isConfigured
         let captureZoomFactor = self.captureZoomFactor
+        let shouldAnalyzeFrames = self.onAnalysis != nil
+        let frameAnalyzer = shouldAnalyzeFrames ? self.frameAnalyzer : nil
 
         let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
         self.captureDevice = device
@@ -118,7 +119,7 @@ final class CameraController: NSObject {
                     }
                 }
 
-                if session.canAddOutput(videoOutput) {
+                if let frameAnalyzer, session.canAddOutput(videoOutput) {
                     videoOutput.alwaysDiscardsLateVideoFrames = true
                     videoOutput.videoSettings = [
                         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA

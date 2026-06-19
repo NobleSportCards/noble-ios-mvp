@@ -125,9 +125,8 @@ enum CaptureSide: String {
     case back = "BACK"
 }
 
-/// Pro guided capture: the live detector guides the user, but the shutter stays
-/// permissive. Full-resolution post-processing is the only authority for the
-/// final card boundary.
+/// Stable guided capture: the guide helps framing, but full-resolution
+/// post-processing is the only authority for the final card boundary.
 @MainActor
 @Observable
 final class CaptureFlowViewModel {
@@ -171,15 +170,21 @@ final class CaptureFlowViewModel {
 
     private weak var controller: CameraController?
 
-    func attach(to controller: CameraController) {
+    func attach(to controller: CameraController, liveAnalysisEnabled: Bool = true) {
         self.controller = controller
-        controller.onAnalysis = { [weak self] analysis in
-            self?.liveAnalysis = analysis
+        if liveAnalysisEnabled {
+            controller.onAnalysis = { [weak self] analysis in
+                self?.liveAnalysis = analysis
+            }
+        } else {
+            controller.onAnalysis = nil
+            self.liveAnalysis = nil
         }
     }
 
     func detach() {
         self.controller?.onAnalysis = nil
+        self.liveAnalysis = nil
     }
 
     // MARK: — Capture

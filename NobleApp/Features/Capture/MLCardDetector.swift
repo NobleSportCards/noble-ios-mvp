@@ -359,7 +359,12 @@ final class MLCardSegmenter {
         let fillScore = min(1, fill / 0.34) * (fill > 0.92 ? 0.65 : 1)
         let pointScore = min(1, CGFloat(segmentation.polygon.count) / 20)
         let shape = self.polygonShapeMetrics(segmentation.polygon)
-        if !segmentation.polygon.isEmpty, shape.fill < 0.52 { return 0 }
+        if !segmentation.polygon.isEmpty {
+            guard shape.fill >= 0.60,
+                  shape.perimeterComplexity <= 1.55,
+                  !shape.selfIntersects
+            else { return 0 }
+        }
         let maskFillScore = segmentation.polygon.isEmpty ? 0.70 : min(1, max(0, shape.fill))
         let angleScore = max(0, 1 - angle / 50)
         let quality = 0.30
@@ -376,9 +381,12 @@ final class MLCardSegmenter {
         return max(0, box.width) * max(0, box.height)
     }
 
-    private static func polygonShapeMetrics(_ polygon: [CGPoint]) -> (area: CGFloat, fill: CGFloat) {
-        guard polygon.count >= 3 else { return (0, 0) }
+    private static func polygonShapeMetrics(
+        _ polygon: [CGPoint]
+    ) -> (area: CGFloat, fill: CGFloat, perimeterComplexity: CGFloat, selfIntersects: Bool) {
+        guard polygon.count >= 3 else { return (0, 0, 0, false) }
         var area: CGFloat = 0
+        var perimeter: CGFloat = 0
         var minX = CGFloat.greatestFiniteMagnitude
         var minY = CGFloat.greatestFiniteMagnitude
         var maxX = -CGFloat.greatestFiniteMagnitude
@@ -388,6 +396,7 @@ final class MLCardSegmenter {
             let point = polygon[index]
             let next = polygon[polygon.index(after: index) == polygon.endIndex ? polygon.startIndex : polygon.index(after: index)]
             area += point.x * next.y - point.y * next.x
+            perimeter += hypot(next.x - point.x, next.y - point.y)
             minX = min(minX, point.x)
             minY = min(minY, point.y)
             maxX = max(maxX, point.x)
@@ -396,7 +405,43 @@ final class MLCardSegmenter {
 
         let absoluteArea = abs(area) * 0.5
         let boxArea = max(0, maxX - minX) * max(0, maxY - minY)
-        return (absoluteArea, boxArea > 0 ? absoluteArea / boxArea : 0)
+        let boxPerimeter = 2 * max(0, maxX - minX) + 2 * max(0, maxY - minY)
+        return (
+            absoluteArea,
+            boxArea > 0 ? absoluteArea / boxArea : 0,
+            boxPerimeter > 0 ? perimeter / boxPerimeter : 0,
+            self.polygonSelfIntersects(polygon)
+        )
+    }
+
+    private static func polygonSelfIntersects(_ polygon: [CGPoint]) -> Bool {
+        guard polygon.count >= 5 else { return false }
+        for i in polygon.indices {
+            let a = polygon[i]
+            let b = polygon[(i + 1) % polygon.count]
+            let firstCandidate = i + 2
+            guard firstCandidate < polygon.count else { continue }
+            for j in firstCandidate ..< polygon.count {
+                if (j + 1) % polygon.count == i { continue }
+                if i == 0 && j == polygon.count - 1 { continue }
+                let c = polygon[j]
+                let d = polygon[(j + 1) % polygon.count]
+                if self.segmentsIntersect(a, b, c, d) { return true }
+            }
+        }
+        return false
+    }
+
+    private static func segmentsIntersect(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint) -> Bool {
+        func orientation(_ p: CGPoint, _ q: CGPoint, _ r: CGPoint) -> CGFloat {
+            (q.y - p.y) * (r.x - q.x) - (q.x - p.x) * (r.y - q.y)
+        }
+
+        let o1 = orientation(a, b, c)
+        let o2 = orientation(a, b, d)
+        let o3 = orientation(c, d, a)
+        let o4 = orientation(c, d, b)
+        return o1 * o2 < 0 && o3 * o4 < 0
     }
 
     private static func segmentation(fromMaskArray array: MLMultiArray, imageSize _: CGSize) -> Segmentation? {

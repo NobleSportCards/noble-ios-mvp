@@ -209,6 +209,92 @@ final class QualityGateTests: XCTestCase {
         XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("visionForegroundOuterCard"))
     }
 
+    func testSegmenterRejectsSelfIntersectingPolygonCandidate() {
+        let quad = CardQuad(
+            topLeft: CGPoint(x: 0.2, y: 0.1),
+            topRight: CGPoint(x: 0.8, y: 0.1),
+            bottomRight: CGPoint(x: 0.8, y: 0.9),
+            bottomLeft: CGPoint(x: 0.2, y: 0.9)
+        )
+        let bowTiePolygon = [
+            CGPoint(x: 0.2, y: 0.1),
+            CGPoint(x: 0.8, y: 0.1),
+            CGPoint(x: 0.2, y: 0.9),
+            CGPoint(x: 0.8, y: 0.9),
+            CGPoint(x: 0.2, y: 0.1),
+            CGPoint(x: 0.8, y: 0.1),
+            CGPoint(x: 0.2, y: 0.9),
+            CGPoint(x: 0.8, y: 0.9)
+        ]
+        let segmentation = MLCardSegmenter.Segmentation(
+            boundary: quad,
+            polygon: bowTiePolygon,
+            confidence: 0.99,
+            label: "card_visible_outer_boundary",
+            source: "mlSegOuterCard"
+        )
+
+        XCTAssertNil(
+            MLCardSegmenter.bestSegmentationForTesting([segmentation], imageSize: CGSize(width: 1200, height: 1600))
+        )
+    }
+
+    func testSegmenterAcceptsCleanOuterPolygonCandidate() {
+        let quad = CardQuad(
+            topLeft: CGPoint(x: 0.2, y: 0.1),
+            topRight: CGPoint(x: 0.8, y: 0.1),
+            bottomRight: CGPoint(x: 0.8, y: 0.9),
+            bottomLeft: CGPoint(x: 0.2, y: 0.9)
+        )
+        let cleanPolygon = [
+            CGPoint(x: 0.2, y: 0.1),
+            CGPoint(x: 0.5, y: 0.1),
+            CGPoint(x: 0.8, y: 0.1),
+            CGPoint(x: 0.8, y: 0.5),
+            CGPoint(x: 0.8, y: 0.9),
+            CGPoint(x: 0.5, y: 0.9),
+            CGPoint(x: 0.2, y: 0.9),
+            CGPoint(x: 0.2, y: 0.5)
+        ]
+        let segmentation = MLCardSegmenter.Segmentation(
+            boundary: quad,
+            polygon: cleanPolygon,
+            confidence: 0.99,
+            label: "card_visible_outer_boundary",
+            source: "mlSegOuterCard"
+        )
+
+        XCTAssertNotNil(
+            MLCardSegmenter.bestSegmentationForTesting([segmentation], imageSize: CGSize(width: 1200, height: 1600))
+        )
+    }
+
+    func testBoundaryReviewReasonIsPersistedForNonAuthoritativeSources() {
+        XCTAssertNil(
+            CardProcessingPipeline.fallbackReason(
+                usedCropFallback: false,
+                boundaryReviewRequired: false,
+                boundarySource: "mlSegOuterCard"
+            )
+        )
+        XCTAssertEqual(
+            CardProcessingPipeline.fallbackReason(
+                usedCropFallback: false,
+                boundaryReviewRequired: true,
+                boundarySource: "mlROIRefinedOuterCard"
+            ),
+            "boundaryReview:mlROIRefinedOuterCard"
+        )
+        XCTAssertEqual(
+            CardProcessingPipeline.fallbackReason(
+                usedCropFallback: true,
+                boundaryReviewRequired: true,
+                boundarySource: "unknownBoundary"
+            ),
+            "cropFallback"
+        )
+    }
+
     func testPersistenceGateBlocksRejectedAssets() {
         let accepted = ProcessingQualityReport(
             usedCropFallback: false,

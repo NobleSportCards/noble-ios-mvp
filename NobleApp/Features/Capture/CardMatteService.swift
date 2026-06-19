@@ -19,6 +19,14 @@ import UIKit
 enum CardMatteService {
     private typealias ColorSample = (r: Double, g: Double, b: Double, meanDistance: Double, count: Int)
 
+    enum CutoutBoundaryRefinement {
+        /// Exhaustive recovery path used by tests/calibration when runtime is less important.
+        case full
+        /// Single-pass, device-friendly path used during the capture flow. If it is not good
+        /// enough, quality gates move the scan to review instead of spending minutes refining.
+        case interactive
+    }
+
     struct CutoutMetrics {
         let alphaBounds: CGRect
         let alphaBBoxAspect: CGFloat
@@ -55,6 +63,11 @@ enum CardMatteService {
     /// the card edge just inside the rectifier's outward margin so no thin
     /// background sliver survives. Tunable — calibrate on device.
     static let frameInsetFraction: CGFloat = 0.002
+    /// Adaptive inset candidates for the OpenCV-from-original rescue path. The
+    /// detector can return a quad just outside the physical rounded card when a
+    /// clean back face is photographed on a dark table; try the smallest clean
+    /// inset first so good detections keep as much border as possible.
+    private static let trustedRectifiedInsetFractions: [CGFloat] = [0.002, 0.006, 0.010, 0.014, 0.018, 0.024, 0.030]
     /// Inset when the boundary was refined (the card already fills the frame
     /// edge-to-edge via precise virtual corners, so only a sliver is trimmed).
     static let refinedInsetFraction: CGFloat = 0
@@ -98,7 +111,8 @@ enum CardMatteService {
         holderType _: HolderType = .toploader,
         cornerRadiusFraction detectedRadius: CGFloat = 0,
         preciseCorners: CardQuad? = nil,
-        segmentationPolygon: [CGPoint]? = nil
+        segmentationPolygon: [CGPoint]? = nil,
+        boundaryRefinement: CutoutBoundaryRefinement = .full
     ) -> Cutout? {
         guard let normalized = rectified.normalizedUp(), let cg = normalized.cgImage else { return nil }
         let width = cg.width
@@ -111,7 +125,8 @@ enum CardMatteService {
                width: width,
                height: height,
                polygon: segmentationPolygon,
-               detectedRadius: detectedRadius
+               detectedRadius: detectedRadius,
+               boundaryRefinement: boundaryRefinement
            )
         {
             return polygonCutout
@@ -126,7 +141,8 @@ enum CardMatteService {
                width: width,
                height: height,
                corners: corners,
-               detectedRadius: detectedRadius
+               detectedRadius: detectedRadius,
+               boundaryRefinement: boundaryRefinement
            )
         {
             return quadCutout
@@ -196,12 +212,78 @@ enum CardMatteService {
         )
     }
 
+    static func makeTrustedRectifiedCutout(
+        from rectified: UIImage,
+        cornerRadiusFraction detectedRadius: CGFloat = 0,
+        insetFraction: CGFloat? = nil
+    ) -> Cutout? {
+        guard let normalized = rectified.normalizedUp(), let cg = normalized.cgImage else { return nil }
+        let width = cg.width
+        let height = cg.height
+        guard width > 16, height > 16 else { return nil }
+
+        let radiusFraction = detectedRadius > 0 ? detectedRadius : self.cornerRadiusFraction
+        let gutterInset = PerspectiveRectifier.gutterMargin / (1 + 2 * PerspectiveRectifier.gutterMargin)
+        let rect = self.cardRect(width: width, height: height, insetFraction: insetFraction ?? gutterInset)
+        guard rect.width >= 16, rect.height >= 16 else { return nil }
+
+        let alpha = self.roundedRectAlpha(
+            width: width,
+            height: height,
+            rect: rect,
+            radiusPx: radiusFraction * min(rect.width, rect.height)
+        )
+        let crop = self.cropRect(forAlpha: alpha, width: width, height: height, padding: self.cutoutPaddingPx)
+            ?? rect.insetBy(dx: -self.cutoutPaddingPx, dy: -self.cutoutPaddingPx)
+        guard let result = self.composite(
+            rgb: cg,
+            alpha: alpha,
+            width: width,
+            height: height,
+            crop: crop
+        ) else { return nil }
+
+        return Cutout(
+            image: UIImage(cgImage: result.image, scale: 1, orientation: .up),
+            cornerRadiusFraction: radiusFraction,
+            metrics: result.metrics
+        )
+    }
+
+    static func makeAdaptiveTrustedRectifiedCutout(
+        from rectified: UIImage,
+        cornerRadiusFraction detectedRadius: CGFloat = 0
+    ) -> Cutout? {
+        var best: Cutout?
+        var bestPenalty = Double.greatestFiniteMagnitude
+
+        for inset in self.trustedRectifiedInsetFractions {
+            guard let candidate = self.makeTrustedRectifiedCutout(
+                from: rectified,
+                cornerRadiusFraction: detectedRadius,
+                insetFraction: inset
+            ) else { continue }
+
+            let penalty = self.cutoutBackgroundPenalty(candidate.metrics)
+            if penalty < bestPenalty {
+                best = candidate
+                bestPenalty = penalty
+            }
+            if self.isTrustedRectifiedCutoutClean(candidate.metrics) {
+                return candidate
+            }
+        }
+
+        return best
+    }
+
     private static func makePolygonCutout(
         cg: CGImage,
         width: Int,
         height: Int,
         polygon: [CGPoint],
-        detectedRadius: CGFloat
+        detectedRadius: CGFloat,
+        boundaryRefinement: CutoutBoundaryRefinement
     ) -> Cutout? {
         let points = polygon.map {
             CGPoint(
@@ -226,28 +308,30 @@ enum CardMatteService {
         ) else { return nil }
 
         let baselinePenalty = self.cutoutBackgroundPenalty(result.metrics)
-        for recoveryFraction in self.polygonBoundaryRecoveryOutsetFractions {
-            let recoveryPoints = self.outsetPolygon(
-                points,
-                width: width,
-                height: height,
-                fraction: recoveryFraction
-            )
-            guard self.pointsDiffer(recoveryPoints, baselinePoints),
-                  let recovery = self.compositePolygonCandidate(
-                      cg: cg,
-                      width: width,
-                      height: height,
-                      points: recoveryPoints,
-                      padding: self.cutoutPaddingPx
-                  ),
-                  self.shouldPreferOuterBoundaryRecovery(
-                      recovery.metrics,
-                      over: result.metrics,
-                      baselinePenalty: baselinePenalty
-                  )
-            else { continue }
-            result = recovery
+        if boundaryRefinement == .full {
+            for recoveryFraction in self.polygonBoundaryRecoveryOutsetFractions {
+                let recoveryPoints = self.outsetPolygon(
+                    points,
+                    width: width,
+                    height: height,
+                    fraction: recoveryFraction
+                )
+                guard self.pointsDiffer(recoveryPoints, baselinePoints),
+                      let recovery = self.compositePolygonCandidate(
+                          cg: cg,
+                          width: width,
+                          height: height,
+                          points: recoveryPoints,
+                          padding: self.cutoutPaddingPx
+                      ),
+                      self.shouldPreferOuterBoundaryRecovery(
+                          recovery.metrics,
+                          over: result.metrics,
+                          baselinePenalty: baselinePenalty
+                      )
+                else { continue }
+                result = recovery
+            }
         }
 
         guard self.isUsableSegmentationPolygonCutout(result.metrics) else { return nil }
@@ -266,7 +350,12 @@ enum CardMatteService {
     /// the physical card instead of any transparent gutter that existed before
     /// background-fringe trimming.
     private static func makeQuadCutout(
-        cg: CGImage, width: Int, height: Int, corners: CardQuad, detectedRadius: CGFloat
+        cg: CGImage,
+        width: Int,
+        height: Int,
+        corners: CardQuad,
+        detectedRadius: CGFloat,
+        boundaryRefinement: CutoutBoundaryRefinement
     ) -> Cutout? {
         let pts = corners.scaled(to: CGSize(width: width, height: height)) // [TL, TR, BR, BL]
         guard pts.count == 4 else { return nil }
@@ -322,6 +411,15 @@ enum CardMatteService {
         guard let result = self.composite(
             rgb: cg, alpha: alpha, width: width, height: height, crop: crop
         ) else { return nil }
+
+        if boundaryRefinement == .interactive {
+            return Cutout(
+                image: UIImage(cgImage: result.image, scale: 1, orientation: .up),
+                cornerRadiusFraction: radiusFraction,
+                metrics: result.metrics
+            )
+        }
+
         let resultPenalty = self.cutoutBackgroundPenalty(result.metrics)
         let cleanButPossiblyInward = self.boundaryRecoveryBackgroundPenalty(result.metrics) <= self.maxAutoBackgroundSliverScore
         if cleanButPossiblyInward,
@@ -730,6 +828,14 @@ enum CardMatteService {
             metrics.rgbContaminationScore,
             Double(metrics.opaqueBackgroundPixelCount) / 1200.0
         )
+    }
+
+    private static func isTrustedRectifiedCutoutClean(_ metrics: CutoutMetrics) -> Bool {
+        metrics.backgroundSliverScore <= self.maxAutoBackgroundSliverScore
+            && metrics.rgbContaminationScore <= 0.016
+            && metrics.opaqueBackgroundPixelCount <= 8
+            && metrics.transparentBorderErrorPx <= 6
+            && metrics.edgeCompletenessScore >= 0.97
     }
 
     private static func boundaryRecoveryBackgroundPenalty(_ metrics: CutoutMetrics) -> Double {
@@ -3139,7 +3245,8 @@ enum CardMatteService {
             ? (UInt8(sr / samples), UInt8(sg / samples), UInt8(sb / samples))
             : (UInt8(0), UInt8(0), UInt8(0))
 
-        for _ in 0 ..< 8 {
+        let defringePasses = width * height > 2_000_000 ? 3 : 8
+        for _ in 0 ..< defringePasses {
             var next = rgba
             var nextHasColor = hasColor
             var changed = false

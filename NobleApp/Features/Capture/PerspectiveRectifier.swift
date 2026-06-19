@@ -336,15 +336,27 @@ enum PerspectiveRectifier {
                 seed: segmentation.boundary,
                 seedRadius: self.canonicalCornerRadiusFraction
             ) ?? (quad: segmentation.boundary, radius: self.canonicalCornerRadiusFraction)
-            if self.isUsableOriginalBoundary(seed.quad, imageSize: imageSize),
-               let segmented = self.mlOutputFromRefinedQuad(
-                   cg: cg,
-                   quad: seed.quad,
-                   cornerRadius: seed.radius,
-                   intrinsics: intrinsics,
-                   source: "mlSegOuterCard",
-                   segmentationPolygon: segmentation.polygon
-               )
+            if self.isPlausibleOriginalOuterBoundary(seed.quad, imageSize: imageSize),
+               let segmented = {
+                   let alphaPolygon = self.rectifiedAlphaPolygon(
+                       segmentation.polygon,
+                       sourceQuad: seed.quad,
+                       margin: self.outputMargin(for: "mlSegOuterCard"),
+                       imageSize: imageSize
+                   )
+                   if alphaPolygon == nil,
+                      let opencv = self.opencvOriginalRectify(cg: cg, near: seed.quad) {
+                       return opencv
+                   }
+                   return self.mlOutputFromRefinedQuad(
+                       cg: cg,
+                       quad: seed.quad,
+                       cornerRadius: seed.radius,
+                       intrinsics: intrinsics,
+                       source: "mlSegOuterCard",
+                       segmentationPolygon: segmentation.polygon
+                   )
+               }()
             {
                 return segmented
             }
@@ -557,11 +569,18 @@ enum PerspectiveRectifier {
             cgImage: cg,
             quad: quad,
             margin: margin,
-            intrinsics: intrinsics
+            intrinsics: intrinsics,
+            forceTargetAspect: source == "mlSegOuterCard" ? self.canonicalCardAspect : nil
         ) else { return nil }
 
-        if segmentationPolygon == nil,
-           self.attemptsCompositeRefinement(for: source),
+        let alphaPolygon = self.rectifiedAlphaPolygon(
+            segmentationPolygon,
+            sourceQuad: quad,
+            margin: margin,
+            imageSize: CGSize(width: cg.width, height: cg.height)
+        )
+
+        if self.attemptsCompositeRefinement(for: source),
            var refined = self.refineComposite(corrected, expectedMargin: margin) {
             let corners = refined.preciseCorners ?? self.destinationQuad(margin: margin)
             refined.boundaryFit = self.boundaryFit(
@@ -577,12 +596,6 @@ enum PerspectiveRectifier {
             margin: margin,
             imageSize: CGSize(width: cg.width, height: cg.height)
         ) ?? self.destinationQuad(margin: margin)
-        let alphaPolygon = self.rectifiedAlphaPolygon(
-            segmentationPolygon,
-            sourceQuad: quad,
-            margin: margin,
-            imageSize: CGSize(width: cg.width, height: cg.height)
-        )
         return RectificationOutput(
             image: corrected,
             usedCropFallback: false,
@@ -595,6 +608,62 @@ enum PerspectiveRectifier {
             ),
             alphaPolygon: alphaPolygon
         )
+    }
+
+    private static func opencvOriginalRectify(cg: CGImage, near reference: CardQuad?) -> RectificationOutput? {
+        guard OpenCVCardPipeline.isAvailable else { return nil }
+
+        let original = UIImage(cgImage: cg, scale: 1, orientation: .up)
+        guard let opencv = OpenCVCardPipeline.rectify(original, videoFieldOfView: nil, gutter: 0),
+              (0.700 ... 0.732).contains(opencv.aspect),
+              opencv.cornersPx.count == 4
+        else { return nil }
+
+        let imageSize = CGSize(width: cg.width, height: cg.height)
+        let sourceQuad = CardQuad(
+            topLeft: CGPoint(x: opencv.cornersPx[0].x / imageSize.width, y: opencv.cornersPx[0].y / imageSize.height),
+            topRight: CGPoint(x: opencv.cornersPx[1].x / imageSize.width, y: opencv.cornersPx[1].y / imageSize.height),
+            bottomRight: CGPoint(x: opencv.cornersPx[2].x / imageSize.width, y: opencv.cornersPx[2].y / imageSize.height),
+            bottomLeft: CGPoint(x: opencv.cornersPx[3].x / imageSize.width, y: opencv.cornersPx[3].y / imageSize.height)
+        )
+        guard self.isUsableOriginalBoundary(sourceQuad, imageSize: imageSize),
+              reference.map({ self.isBoundary(sourceQuad, alignedWith: $0) }) ?? true
+        else { return nil }
+
+        let corners = self.destinationQuad(margin: 0)
+        let output = RectificationOutput(
+            image: opencv.image,
+            usedCropFallback: false,
+            cornerRadiusFraction: self.canonicalCornerRadiusFraction,
+            preciseCorners: nil,
+            boundaryFit: self.boundaryFit(
+                corners: corners,
+                radius: self.canonicalCornerRadiusFraction,
+                source: "opencvOuterCard"
+            )
+        )
+        return output
+    }
+
+    private static func isBoundary(_ quad: CardQuad, alignedWith reference: CardQuad) -> Bool {
+        let box = quad.boundingBox
+        let referenceBox = reference.boundingBox
+        let intersection = box.intersection(referenceBox)
+        guard !intersection.isNull,
+              intersection.width > 0,
+              intersection.height > 0
+        else { return false }
+
+        let area = max(0.0001, box.width * box.height)
+        let referenceArea = max(0.0001, referenceBox.width * referenceBox.height)
+        let overlap = intersection.width * intersection.height / min(area, referenceArea)
+        let center = CGPoint(x: box.midX, y: box.midY)
+        let referenceCenter = CGPoint(x: referenceBox.midX, y: referenceBox.midY)
+        let centerDistance = hypot(center.x - referenceCenter.x, center.y - referenceCenter.y)
+        let areaRatio = area / referenceArea
+        return overlap >= 0.55
+            && centerDistance <= 0.18
+            && (0.55 ... 1.80).contains(areaRatio)
     }
 
     static func outputMargin(for source: String) -> CGFloat {
@@ -787,7 +856,7 @@ enum PerspectiveRectifier {
         guard let cg = image.normalizedUp()?.cgImage else { return nil }
         let imageSize = CGSize(width: cg.width, height: cg.height)
         if let segmentation = MLCardSegmenter.shared.segmentBest(in: cg),
-           self.isUsableOriginalBoundary(segmentation.boundary, imageSize: imageSize) {
+           self.isPlausibleOriginalOuterBoundary(segmentation.boundary, imageSize: imageSize) {
             return segmentation.boundary
         }
 
@@ -962,6 +1031,23 @@ enum PerspectiveRectifier {
         margin: CGFloat,
         imageSize: CGSize
     ) -> [CGPoint]? {
+        guard let clamped = self.rectifiedPolygonUnchecked(
+            polygon,
+            sourceQuad: rawQuad,
+            margin: margin,
+            imageSize: imageSize
+        ) else { return nil }
+        let reference = self.rectifiedPhysicalQuad(sourceQuad: rawQuad, margin: margin, imageSize: imageSize)
+        guard self.isPlausibleRectifiedAlphaPolygon(clamped, reference: reference) else { return nil }
+        return clamped
+    }
+
+    private static func rectifiedPolygonUnchecked(
+        _ polygon: [CGPoint]?,
+        sourceQuad rawQuad: CardQuad,
+        margin: CGFloat,
+        imageSize: CGSize
+    ) -> [CGPoint]? {
         guard let polygon, polygon.count >= 8, imageSize.width > 0, imageSize.height > 0 else { return nil }
 
         let sourceQuad = self.rotatedToPortrait(
@@ -991,8 +1077,6 @@ enum PerspectiveRectifier {
                 y: min(1, max(0, $0.y))
             )
         }
-        let reference = self.rectifiedPhysicalQuad(sourceQuad: rawQuad, margin: margin, imageSize: imageSize)
-        guard self.isPlausibleRectifiedAlphaPolygon(clamped, reference: reference) else { return nil }
         return clamped
     }
 
