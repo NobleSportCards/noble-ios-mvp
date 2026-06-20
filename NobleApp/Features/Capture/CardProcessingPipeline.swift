@@ -346,9 +346,19 @@ enum CardProcessingPipeline {
         return self.shouldKeepCutout(
             cutout,
             boundarySource: boundarySource,
-            rectifiedSize: texture.size,
+            rectifiedSize: self.pixelSize(of: texture),
             preciseCorners: rectification.preciseCorners
         ) ? cutout : nil
+    }
+
+    struct CutoutKeepDiagnostics: Equatable {
+        let cutoutSize: CGSize
+        let expectedCardSize: CGSize?
+        let oversizePx: CGFloat
+        let oversizeTolerancePx: CGFloat
+        let oversizeScore: Double
+        let cleanRecoveredDetectorBoundary: Bool
+        let keep: Bool
     }
 
     static func shouldKeepCutout(
@@ -357,29 +367,66 @@ enum CardProcessingPipeline {
         rectifiedSize: CGSize? = nil,
         preciseCorners: CardQuad? = nil
     ) -> Bool {
-        guard self.boundaryRequiresReview(boundarySource) else { return true }
+        return self.cutoutKeepDiagnostics(
+            cutout,
+            boundarySource: boundarySource,
+            rectifiedSize: rectifiedSize,
+            preciseCorners: preciseCorners
+        ).keep
+    }
 
+    static func cutoutKeepDiagnostics(
+        _ cutout: CardMatteService.Cutout,
+        boundarySource: String,
+        rectifiedSize: CGSize? = nil,
+        preciseCorners: CardQuad? = nil
+    ) -> CutoutKeepDiagnostics {
         let metrics = cutout.metrics
-        let sizeSliver: CGFloat
+        let cutoutSize = self.pixelSize(of: cutout.image)
+        let boundaryReviewRequired = self.boundaryRequiresReview(boundarySource)
+        let cleanRecoveredDetectorBoundary = self.isCleanRecoveredDetectorBoundary(
+            boundarySource: boundarySource,
+            metrics: metrics,
+            rectifiedSize: rectifiedSize
+        )
+        let expectedSize: CGSize?
+        let oversizeTolerance: CGFloat
+        let oversizePx: CGFloat
         if let rectifiedSize {
             let expected = self.expectedCardSize(
                 rectifiedSize: rectifiedSize,
                 preciseCorners: preciseCorners
             )
-            sizeSliver = max(
+            expectedSize = expected
+            let rawOversize = max(
                 0,
-                cutout.image.size.width - expected.width - 12,
-                cutout.image.size.height - expected.height - 12
+                cutoutSize.width - expected.width,
+                cutoutSize.height - expected.height
             )
+            oversizeTolerance = cleanRecoveredDetectorBoundary
+                ? max(12, rawOversize + 1)
+                : 12
+            oversizePx = max(0, rawOversize - oversizeTolerance)
         } else {
-            sizeSliver = 0
+            expectedSize = nil
+            oversizeTolerance = 12
+            oversizePx = 0
         }
-        let sizeSliverScore = min(1, Double(sizeSliver / 32))
-        return metrics.backgroundSliverScore <= ProcessingQualityReport.retakeBackgroundSliverScore
+        let oversizeScore = boundaryReviewRequired ? min(1, Double(oversizePx / 32)) : 0
+        let keep = metrics.backgroundSliverScore <= ProcessingQualityReport.retakeBackgroundSliverScore
             && metrics.rgbContaminationScore <= ProcessingQualityReport.retakeRGBContaminationScore
             && metrics.transparentBorderErrorPx <= ProcessingQualityReport.retakeTransparentBorderErrorPx
             && metrics.opaqueBackgroundPixelCount <= ProcessingQualityReport.retakeOpaqueBackgroundPixelCount
-            && sizeSliverScore <= ProcessingQualityReport.retakeBackgroundSliverScore
+            && oversizeScore <= ProcessingQualityReport.retakeBackgroundSliverScore
+        return CutoutKeepDiagnostics(
+            cutoutSize: cutoutSize,
+            expectedCardSize: expectedSize,
+            oversizePx: oversizePx,
+            oversizeTolerancePx: oversizeTolerance,
+            oversizeScore: oversizeScore,
+            cleanRecoveredDetectorBoundary: cleanRecoveredDetectorBoundary,
+            keep: keep
+        )
     }
 
     private static func makeProcessingReport(
@@ -393,12 +440,13 @@ enum CardProcessingPipeline {
             Double(PerspectiveRectifier.skewDegrees($0))
         } ?? (rectification.usedCropFallback ? 90 : 0)
 
+        let boundarySource = rectification.boundaryFit?.candidate?.source ?? "unknownBoundary"
         let border = self.borderMetrics(
             rectified: rectification.image,
             cutout: cutout,
-            preciseCorners: rectification.preciseCorners
+            preciseCorners: rectification.preciseCorners,
+            boundarySource: boundarySource
         )
-        let boundarySource = rectification.boundaryFit?.candidate?.source ?? "unknownBoundary"
         let boundaryReviewRequired = self.boundaryRequiresReview(boundarySource)
         let manualRescue = skew > 0.75
             || boundaryReviewRequired
@@ -493,7 +541,8 @@ enum CardProcessingPipeline {
     private static func borderMetrics(
         rectified: UIImage,
         cutout: CardMatteService.Cutout?,
-        preciseCorners: CardQuad?
+        preciseCorners: CardQuad?,
+        boundarySource: String
     ) -> (
         borderLossPx: Double,
         transparentBorderErrorPx: Double,
@@ -510,8 +559,8 @@ enum CardProcessingPipeline {
             return (999, 999, 0, 1, 0, 0, 999, 1, 0, 0)
         }
 
-        let rectSize = rectified.size
-        let cutSize = cutout.image.size
+        let rectSize = self.pixelSize(of: rectified)
+        let cutSize = self.pixelSize(of: cutout.image)
         let expectedCardSize = self.expectedCardSize(
             rectifiedSize: rectSize,
             preciseCorners: preciseCorners
@@ -520,16 +569,24 @@ enum CardProcessingPipeline {
         let minimumCardWidth = expectedCardSize.width * 0.92
 
         let borderLoss = max(0, minimumCardWidth - cutSize.width, minimumCardHeight - cutSize.height)
-        let sliver = max(0, cutSize.width - expectedCardSize.width - 12, cutSize.height - expectedCardSize.height - 12)
-        let edgeScore = max(0, 1 - Double(borderLoss / 32))
-        let sliverScore = max(
-            min(1, Double(sliver / 32)),
-            cutout.metrics.backgroundSliverScore,
-            cutout.metrics.rgbContaminationScore
+        let keepDiagnostics = self.cutoutKeepDiagnostics(
+            cutout,
+            boundarySource: boundarySource,
+            rectifiedSize: rectSize,
+            preciseCorners: preciseCorners
         )
+        let boundaryReviewRequired = self.boundaryRequiresReview(boundarySource)
+        let sliver = boundaryReviewRequired ? keepDiagnostics.oversizePx : 0
+        let edgeScore = max(0, 1 - Double(borderLoss / 32))
+        let sliverScore = max(min(1, Double(sliver / 32)), cutout.metrics.backgroundSliverScore)
+        let contaminationScore = cutout.metrics.rgbContaminationScore
         let alphaAspect = Double(cutout.metrics.alphaBBoxAspect)
         let aspectScore = alphaAspect > 0 ? max(0, 1 - abs(alphaAspect - Double(PerspectiveRectifier.canonicalCardAspect)) * 40) : 0
-        let confidence = max(0, min(1, edgeScore * (1 - sliverScore) * aspectScore * cutout.metrics.edgeCompletenessScore))
+        let confidencePenalty = max(sliverScore, contaminationScore)
+        let confidence = max(
+            0,
+            min(1, edgeScore * (1 - confidencePenalty) * aspectScore * cutout.metrics.edgeCompletenessScore)
+        )
         return (
             Double(borderLoss),
             max(Double(sliver), Double(cutout.metrics.transparentBorderErrorPx)),
@@ -542,6 +599,42 @@ enum CardProcessingPipeline {
             alphaAspect,
             0
         )
+    }
+
+    private static func pixelSize(of image: UIImage) -> CGSize {
+        if let cg = image.cgImage {
+            return CGSize(width: cg.width, height: cg.height)
+        }
+        return CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+    }
+
+    private static func isCleanRecoveredDetectorBoundary(
+        boundarySource: String,
+        metrics: CardMatteService.CutoutMetrics,
+        rectifiedSize: CGSize?
+    ) -> Bool {
+        guard boundarySource == "mlDetectorEdgeRefinedOuterCard",
+              let rectifiedSize,
+              rectifiedSize.width > 0,
+              rectifiedSize.height > 0,
+              (0.706 ... 0.726).contains(metrics.alphaBBoxAspect),
+              metrics.backgroundSliverScore <= ProcessingQualityReport.rescueBackgroundSliverScore,
+              metrics.transparentBorderErrorPx <= 0.5,
+              metrics.opaqueBackgroundPixelCount == 0,
+              metrics.edgeCompletenessScore >= 0.995
+        else { return false }
+
+        let alphaBounds = metrics.alphaBounds
+        guard alphaBounds.width > 0, alphaBounds.height > 0 else { return false }
+        let minCanvasInset = min(
+            alphaBounds.minX,
+            alphaBounds.minY,
+            rectifiedSize.width - alphaBounds.maxX,
+            rectifiedSize.height - alphaBounds.maxY
+        )
+        return minCanvasInset >= 1
+            && alphaBounds.width <= rectifiedSize.width * 0.965
+            && alphaBounds.height <= rectifiedSize.height * 0.965
     }
 
     private static func expectedCardSize(

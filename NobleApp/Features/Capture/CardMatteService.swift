@@ -129,6 +129,31 @@ enum CardMatteService {
                boundaryRefinement: boundaryRefinement
            )
         {
+            if let preciseCorners {
+                let radiusFraction = detectedRadius > 0 ? detectedRadius : self.cornerRadiusFraction
+                let physicalPoints = preciseCorners.scaled(to: CGSize(width: width, height: height))
+                let physicalBox = self.boundingRect(points: physicalPoints)
+                if let clamped = self.compositeRoundedQuadCandidate(
+                    cg: cg,
+                    width: width,
+                    height: height,
+                    points: physicalPoints,
+                    radiusFraction: radiusFraction,
+                    padding: self.cutoutPaddingPx
+                ),
+                    self.shouldPreferPhysicalQuadClamp(
+                        clamped.metrics,
+                        over: polygonCutout.metrics,
+                        physicalBox: physicalBox
+                    )
+                {
+                    return Cutout(
+                        image: UIImage(cgImage: clamped.image, scale: 1, orientation: .up),
+                        cornerRadiusFraction: radiusFraction,
+                        metrics: clamped.metrics
+                    )
+                }
+            }
             return polygonCutout
         }
 
@@ -293,21 +318,59 @@ enum CardMatteService {
         }
         guard self.isPlausibleSegmentationPolygon(points, width: width, height: height) else { return nil }
 
-        let baselinePoints = self.outsetPolygon(
-            points,
-            width: width,
-            height: height,
-            fraction: self.polygonBoundaryPreservationOutsetFraction
-        )
         guard var result = self.compositePolygonCandidate(
             cg: cg,
             width: width,
             height: height,
-            points: baselinePoints,
+            points: points,
             padding: self.cutoutPaddingPx
         ) else { return nil }
 
-        let baselinePenalty = self.cutoutBackgroundPenalty(result.metrics)
+        var baselinePenalty = self.cutoutBackgroundPenalty(result.metrics)
+        if let localRect = self.localOuterCardRectByEdgeScan(
+            cg: cg,
+            width: width,
+            height: height,
+            alphaBounds: result.metrics.alphaBounds
+        ),
+            let localResult = self.compositeRoundedRectCandidate(
+                cg: cg,
+                width: width,
+                height: height,
+                rect: localRect,
+                radiusFraction: detectedRadius > 0 ? detectedRadius : self.cornerRadiusFraction,
+                padding: self.cutoutPaddingPx
+            ),
+            self.shouldPreferDirectEdgeScanRecovery(localResult.metrics, over: result.metrics)
+        {
+            result = localResult
+            baselinePenalty = self.cutoutBackgroundPenalty(result.metrics)
+        } else {
+            let preservationPoints = self.outsetPolygon(
+                points,
+                width: width,
+                height: height,
+                fraction: self.polygonBoundaryPreservationOutsetFraction
+            )
+            if self.pointsDiffer(preservationPoints, points),
+               let preserved = self.compositePolygonCandidate(
+                   cg: cg,
+                   width: width,
+                   height: height,
+                   points: preservationPoints,
+                   padding: self.cutoutPaddingPx
+               ),
+               self.shouldPreferOuterBoundaryRecovery(
+                   preserved.metrics,
+                   over: result.metrics,
+                   baselinePenalty: baselinePenalty
+               )
+            {
+                result = preserved
+                baselinePenalty = self.cutoutBackgroundPenalty(result.metrics)
+            }
+        }
+
         if boundaryRefinement == .full {
             for recoveryFraction in self.polygonBoundaryRecoveryOutsetFractions {
                 let recoveryPoints = self.outsetPolygon(
@@ -316,7 +379,7 @@ enum CardMatteService {
                     height: height,
                     fraction: recoveryFraction
                 )
-                guard self.pointsDiffer(recoveryPoints, baselinePoints),
+                guard self.pointsDiffer(recoveryPoints, points),
                       let recovery = self.compositePolygonCandidate(
                           cg: cg,
                           width: width,
@@ -412,15 +475,6 @@ enum CardMatteService {
             rgb: cg, alpha: alpha, width: width, height: height, crop: crop
         ) else { return nil }
 
-        if boundaryRefinement == .interactive {
-            return Cutout(
-                image: UIImage(cgImage: result.image, scale: 1, orientation: .up),
-                cornerRadiusFraction: radiusFraction,
-                metrics: result.metrics
-            )
-        }
-
-        let resultPenalty = self.cutoutBackgroundPenalty(result.metrics)
         let cleanButPossiblyInward = self.boundaryRecoveryBackgroundPenalty(result.metrics) <= self.maxAutoBackgroundSliverScore
         if cleanButPossiblyInward,
             let localRect = self.localOuterCardRectByEdgeScan(
@@ -445,6 +499,44 @@ enum CardMatteService {
                 metrics: localResult.metrics
             )
         }
+
+        let resultPenalty = self.cutoutBackgroundPenalty(result.metrics)
+        if boundaryRefinement == .interactive {
+            if resultPenalty > self.maxAutoBackgroundSliverScore,
+               let insetRect = self.localInsetCardRectByForegroundScan(
+                   cg: cg,
+                   width: width,
+                   height: height,
+                   alpha: alpha,
+                   alphaBounds: result.metrics.alphaBounds
+               ),
+               let insetResult = self.compositeRoundedRectCandidate(
+                   cg: cg,
+                   width: width,
+                   height: height,
+                   rect: insetRect,
+                   radiusFraction: radiusFraction,
+                   padding: self.cutoutPaddingPx
+               ),
+               self.shouldPreferCleanerBackgroundCandidate(
+                   insetResult.metrics,
+                   over: result.metrics,
+                   baselinePenalty: resultPenalty
+               )
+            {
+                return Cutout(
+                    image: UIImage(cgImage: insetResult.image, scale: 1, orientation: .up),
+                    cornerRadiusFraction: radiusFraction,
+                    metrics: insetResult.metrics
+                )
+            }
+            return Cutout(
+                image: UIImage(cgImage: result.image, scale: 1, orientation: .up),
+                cornerRadiusFraction: radiusFraction,
+                metrics: result.metrics
+            )
+        }
+
         for recoveryFraction in self.geometricBoundaryRecoveryOutsetFractions {
             let recoveryPts = self.outset(
                 safePts,
@@ -925,6 +1017,39 @@ enum CardMatteService {
             && expands
             && boundedExpansion
             && clean
+    }
+
+    private static func shouldPreferPhysicalQuadClamp(
+        _ candidate: CutoutMetrics,
+        over baseline: CutoutMetrics,
+        physicalBox: CGRect
+    ) -> Bool {
+        guard physicalBox.width >= 16, physicalBox.height >= 16 else { return false }
+        let baselineOversize = max(
+            0,
+            baseline.alphaBounds.width - physicalBox.width,
+            baseline.alphaBounds.height - physicalBox.height
+        )
+        let candidateOversize = max(
+            0,
+            candidate.alphaBounds.width - physicalBox.width,
+            candidate.alphaBounds.height - physicalBox.height
+        )
+        let preservesPhysicalExtent = candidate.alphaBounds.width >= physicalBox.width * 0.985
+            && candidate.alphaBounds.height >= physicalBox.height * 0.985
+        let boundedShrink = candidate.alphaBounds.width >= baseline.alphaBounds.width * 0.955
+            && candidate.alphaBounds.height >= baseline.alphaBounds.height * 0.955
+
+        return baselineOversize >= 8
+            && candidateOversize + 4 < baselineOversize
+            && self.expandedCanonicalAlphaAspectRange.contains(candidate.alphaBBoxAspect)
+            && candidate.edgeCompletenessScore >= 0.965
+            && candidate.opaqueBackgroundPixelCount <= 32
+            && candidate.backgroundSliverScore <= max(0.020, baseline.backgroundSliverScore + 0.006)
+            && candidate.rgbContaminationScore <= max(0.060, baseline.rgbContaminationScore + 0.003)
+            && candidate.transparentBorderErrorPx <= 12
+            && preservesPhysicalExtent
+            && boundedShrink
     }
 
     private static func shortSide(points: [CGPoint]) -> CGFloat {
@@ -2381,6 +2506,213 @@ enum CardMatteService {
             return removed > 0 ? (output, removed) : nil
         }
 
+        func trimWarmExteriorSkirtBeforeCoolCardEdge(_ input: [UInt8], removalBudget: Int) -> (alpha: [UInt8], removed: Int)? {
+            guard removalBudget > 0, warmDominantBackground else { return nil }
+
+            func looksLikeWarmExteriorHighlight(
+                _ pixel: (r: Double, g: Double, b: Double),
+                sample: ColorSample
+            ) -> Bool {
+                let chroma = max(pixel.r, pixel.g, pixel.b) - min(pixel.r, pixel.g, pixel.b)
+                let redGreen = pixel.r - pixel.g
+                let greenBlue = pixel.g - pixel.b
+                let sampleLuma = 0.2126 * sample.r + 0.7152 * sample.g + 0.0722 * sample.b
+                let pixelLuma = 0.2126 * pixel.r + 0.7152 * pixel.g + 0.0722 * pixel.b
+                return pixel.r >= 95
+                    && pixel.b <= 160
+                    && redGreen >= 4
+                    && greenBlue >= -6
+                    && greenBlue <= 92
+                    && chroma >= 14
+                    && pixelLuma >= sampleLuma - 44
+                    && pixelLuma <= sampleLuma + 92
+            }
+
+            func matchesWarmExteriorSkirt(_ idx: Int) -> Bool {
+                let o = idx * 4
+                let pixel = (Double(rgba[o]), Double(rgba[o + 1]), Double(rgba[o + 2]))
+                return backgroundSamples.contains { bg in
+                    guard self.isWarmWoodSample(bg) else { return false }
+                    let distance = self.colorDistance(pixel, (bg.r, bg.g, bg.b))
+                    let threshold = max(62, min(148, bg.meanDistance + 76))
+                    guard distance <= threshold || looksLikeWarmExteriorHighlight(pixel, sample: bg) else {
+                        return false
+                    }
+                    if self.looksLikeProtectedCoolCardEdgePixel(pixel) { return false }
+                    if let inner = innerEdgeSample {
+                        let innerDistance = self.colorDistance(pixel, (inner.r, inner.g, inner.b))
+                        if innerDistance <= distance + 8 { return false }
+                    }
+                    return true
+                }
+            }
+
+            let directionalBand = max(perimeterBand, min(112, Int((CGFloat(min(width, height)) * 0.068).rounded())))
+            let maxDirectionalRun = max(8, min(48, Int((CGFloat(min(width, height)) * 0.032).rounded())))
+            let terminatorLookahead = max(8, min(42, Int((CGFloat(min(width, height)) * 0.026).rounded())))
+
+            func hasCoolTerminatorAhead(
+                from startStep: Int,
+                steps: Int,
+                pointAt: (Int) -> (x: Int, y: Int)
+            ) -> Bool {
+                let end = min(steps, startStep + terminatorLookahead)
+                var visibleChecked = 0
+                for step in startStep ..< end {
+                    let point = pointAt(step)
+                    let idx = point.y * width + point.x
+                    guard input[idx] > 8 else { continue }
+                    visibleChecked += 1
+                    if self.looksLikeProtectedCoolCardEdgePixelAt(rgba: rgba, index: idx) {
+                        return true
+                    }
+                    if matchesWarmExteriorSkirt(idx) {
+                        return false
+                    }
+                    if visibleChecked >= 10 { return false }
+                }
+                return false
+            }
+
+            func candidateRun(
+                steps: Int,
+                pointAt: (Int) -> (x: Int, y: Int)
+            ) -> [Int] {
+                var candidates: [Int] = []
+                let limit = min(steps, directionalBand)
+                for step in 0 ..< limit {
+                    let point = pointAt(step)
+                    let idx = point.y * width + point.x
+                    guard input[idx] > 8 else { continue }
+                    if matchesWarmExteriorSkirt(idx) {
+                        candidates.append(idx)
+                        if candidates.count > maxDirectionalRun {
+                            return []
+                        }
+                        continue
+                    }
+                    if !candidates.isEmpty,
+                       hasCoolTerminatorAhead(from: step, steps: steps, pointAt: pointAt)
+                    {
+                        return candidates
+                    }
+                    return []
+                }
+                return []
+            }
+
+            var clearMask = [Bool](repeating: false, count: input.count)
+            var candidateCount = 0
+            func mark(_ indices: [Int]) -> Bool {
+                guard !indices.isEmpty else { return true }
+                for idx in indices where !clearMask[idx] {
+                    clearMask[idx] = true
+                    candidateCount += 1
+                    if candidateCount > removalBudget { return false }
+                }
+                return true
+            }
+
+            func coolSupportThreshold(span: Int) -> Int {
+                max(18, min(72, span / 36))
+            }
+
+            func markWarmExteriorBeforeSupportedCoolEdge(
+                steps: Int,
+                span: Int,
+                pointAt: (Int, Int) -> (x: Int, y: Int)
+            ) -> Bool {
+                let scanLimit = min(steps, directionalBand)
+                let threshold = coolSupportThreshold(span: span)
+                var coolStep: Int?
+                for step in 0 ..< scanLimit {
+                    var coolCount = 0
+                    var visibleCount = 0
+                    for offset in 0 ..< span {
+                        let point = pointAt(step, offset)
+                        let idx = point.y * width + point.x
+                        guard input[idx] > 8 else { continue }
+                        visibleCount += 1
+                        if self.looksLikeProtectedCoolCardEdgePixelAt(rgba: rgba, index: idx) {
+                            coolCount += 1
+                        }
+                    }
+                    if coolCount >= threshold || (coolCount >= 12 && visibleCount > 0 && coolCount * 3 >= visibleCount) {
+                        coolStep = step
+                        break
+                    }
+                }
+
+                guard let coolStep, coolStep >= 2 else { return true }
+                var indices: [Int] = []
+                indices.reserveCapacity(min(removalBudget - candidateCount, coolStep * max(1, span / 8)))
+                for step in 0 ..< coolStep {
+                    for offset in 0 ..< span {
+                        let point = pointAt(step, offset)
+                        let idx = point.y * width + point.x
+                        guard input[idx] > 8, matchesWarmExteriorSkirt(idx) else { continue }
+                        indices.append(idx)
+                    }
+                }
+                return mark(indices)
+            }
+
+            guard markWarmExteriorBeforeSupportedCoolEdge(
+                steps: maxY - minY + 1,
+                span: maxX - minX + 1,
+                pointAt: { step, offset in (x: minX + offset, y: minY + step) }
+            ) else { return nil }
+            guard markWarmExteriorBeforeSupportedCoolEdge(
+                steps: maxY - minY + 1,
+                span: maxX - minX + 1,
+                pointAt: { step, offset in (x: minX + offset, y: maxY - step) }
+            ) else { return nil }
+            guard markWarmExteriorBeforeSupportedCoolEdge(
+                steps: maxX - minX + 1,
+                span: maxY - minY + 1,
+                pointAt: { step, offset in (x: minX + step, y: minY + offset) }
+            ) else { return nil }
+            guard markWarmExteriorBeforeSupportedCoolEdge(
+                steps: maxX - minX + 1,
+                span: maxY - minY + 1,
+                pointAt: { step, offset in (x: maxX - step, y: minY + offset) }
+            ) else { return nil }
+
+            for x in minX ... maxX {
+                guard mark(candidateRun(steps: maxY - minY + 1) { step in
+                    (x: x, y: minY + step)
+                }) else { return nil }
+                guard mark(candidateRun(steps: maxY - minY + 1) { step in
+                    (x: x, y: maxY - step)
+                }) else { return nil }
+            }
+
+            for y in minY ... maxY {
+                guard mark(candidateRun(steps: maxX - minX + 1) { step in
+                    (x: minX + step, y: y)
+                }) else { return nil }
+                guard mark(candidateRun(steps: maxX - minX + 1) { step in
+                    (x: maxX - step, y: y)
+                }) else { return nil }
+            }
+
+            guard candidateCount >= 24 else { return nil }
+            var output = input
+            for idx in output.indices where clearMask[idx] {
+                output[idx] = 0
+            }
+            let preserved = self.cardAspectPreservingAlpha(
+                output,
+                fallback: input,
+                originalBox: box,
+                width: width,
+                height: height,
+                minPreservedFraction: 0.985
+            )
+            guard preserved != input else { return nil }
+            return (preserved, candidateCount)
+        }
+
         func strictlyMatchesExteriorSceneBackground(_ idx: Int) -> Bool {
             guard !strictSceneSamples.isEmpty else { return false }
             let o = idx * 4
@@ -2535,6 +2867,11 @@ enum CardMatteService {
             removed += residual.removed
         }
 
+        if let warmSkirt = trimWarmExteriorSkirtBeforeCoolCardEdge(output, removalBudget: maxRemoved - removed) {
+            output = warmSkirt.alpha
+            removed += warmSkirt.removed
+        }
+
         if let scattered = trimScatteredExteriorSceneBackground(output, removalBudget: maxRemoved - removed) {
             output = scattered.alpha
             removed += scattered.removed
@@ -2655,6 +2992,28 @@ enum CardMatteService {
         if saturatedPrintedBorder { return true }
 
         return false
+    }
+
+    private static func looksLikeProtectedCoolCardEdgePixelAt(rgba: [UInt8], index: Int) -> Bool {
+        let o = index * 4
+        guard o + 2 < rgba.count else { return false }
+        return self.looksLikeProtectedCoolCardEdgePixel((
+            Double(rgba[o]),
+            Double(rgba[o + 1]),
+            Double(rgba[o + 2])
+        ))
+    }
+
+    private static func looksLikeProtectedCoolCardEdgePixel(_ pixel: (r: Double, g: Double, b: Double)) -> Bool {
+        let luma = 0.2126 * pixel.r + 0.7152 * pixel.g + 0.0722 * pixel.b
+        let chroma = max(pixel.r, pixel.g, pixel.b) - min(pixel.r, pixel.g, pixel.b)
+        let warmWood = self.isWarmWoodPixel(pixel)
+        let blueBackBorder = pixel.b > pixel.r + 14 && pixel.b > pixel.g + 2 && chroma >= 22 && pixel.b >= 38
+        let cyanBlueBorder = pixel.b > pixel.r + 12 && pixel.g > pixel.r + 6 && chroma >= 26
+        let coolPurpleBackBorder = pixel.b > pixel.r + 5 && pixel.b >= pixel.g - 2 && chroma >= 14 && luma <= 125
+        let darkCoolEdge = luma <= 92 && pixel.b >= pixel.r - 8 && chroma >= 8 && !warmWood
+        let lightSilverBorder = luma >= 150 && chroma <= 42 && !warmWood
+        return blueBackBorder || cyanBlueBorder || coolPurpleBackBorder || darkCoolEdge || lightSilverBorder
     }
 
     private static func keepLargestAlphaComponent(_ alpha: [UInt8], width: Int, height: Int) -> [UInt8] {

@@ -231,9 +231,9 @@ final class QualityGateTests: XCTestCase {
             CardProcessingPipeline.shouldKeepCutout(cutout, boundarySource: "mlROIRefinedOuterCard"),
             "A non-authoritative ROI/fallback cutout that already looks like table sliver must not feed the 3D preview."
         )
-        XCTAssertTrue(
+        XCTAssertFalse(
             CardProcessingPipeline.shouldKeepCutout(cutout, boundarySource: "mlSegOuterCard"),
-            "True segmentation remains the matte authority; quality gates still decide retake/review from its report."
+            "True segmentation is geometry authority, but a hard background failure must not feed the 3D preview."
         )
 
         let oversizedCutout = CardMatteService.Cutout(
@@ -257,6 +257,14 @@ final class QualityGateTests: XCTestCase {
                 rectifiedSize: CGSize(width: 1503, height: 2100)
             ),
             "A non-authoritative cutout that fills the whole rectified frame is likely table/background, not a safe card matte."
+        )
+        XCTAssertTrue(
+            CardProcessingPipeline.shouldKeepCutout(
+                oversizedCutout,
+                boundarySource: "mlSegOuterCard",
+                rectifiedSize: CGSize(width: 1503, height: 2100)
+            ),
+            "A clean authoritative segmenter matte may ignore geometric oversize because the mask, not bbox size, is crop authority."
         )
 
         let slightlyOversizedCutout = CardMatteService.Cutout(
@@ -288,6 +296,78 @@ final class QualityGateTests: XCTestCase {
             ),
             "Fallback/ROI cutouts must not be kept when the matte is slightly larger than the expected card body."
         )
+    }
+
+    func testCleanDetectorEdgeRecoveredCutoutCanFeed3DPreview() {
+        let recoveredMetrics = CardMatteService.CutoutMetrics(
+            alphaBounds: CGRect(x: 68, y: 95, width: 1367, height: 1910),
+            alphaBBoxAspect: 0.7157068063,
+            opaqueBackgroundPixelCount: 0,
+            backgroundSliverScore: 0,
+            rgbContaminationScore: 0.022,
+            edgeCompletenessScore: 1,
+            transparentBorderErrorPx: 0
+        )
+        let recoveredCutout = CardMatteService.Cutout(
+            image: UIImage.makeSolidForQualityGateTests(size: CGSize(width: 1371, height: 1914)),
+            cornerRadiusFraction: 0.04,
+            metrics: recoveredMetrics
+        )
+        let conservativeSeedBox = CardQuad(
+            topLeft: CGPoint(x: 0.10, y: 0.10),
+            topRight: CGPoint(x: 0.90, y: 0.10),
+            bottomRight: CGPoint(x: 0.90, y: 0.90),
+            bottomLeft: CGPoint(x: 0.10, y: 0.90)
+        )
+
+        let diagnostics = CardProcessingPipeline.cutoutKeepDiagnostics(
+            recoveredCutout,
+            boundarySource: "mlDetectorEdgeRefinedOuterCard",
+            rectifiedSize: CGSize(width: 1503, height: 2100),
+            preciseCorners: conservativeSeedBox
+        )
+        XCTAssertTrue(diagnostics.cleanRecoveredDetectorBoundary)
+        XCTAssertTrue(diagnostics.keep)
+        XCTAssertTrue(
+            CardProcessingPipeline.shouldKeepCutout(
+                recoveredCutout,
+                boundarySource: "mlDetectorEdgeRefinedOuterCard",
+                rectifiedSize: CGSize(width: 1503, height: 2100),
+                preciseCorners: conservativeSeedBox
+            )
+        )
+    }
+
+    func testDetectorEdgeRecoveredCutoutStillRejectsFullCanvasMatte() {
+        let fullCanvasMetrics = CardMatteService.CutoutMetrics(
+            alphaBounds: CGRect(x: 0, y: 0, width: 1503, height: 2100),
+            alphaBBoxAspect: 63.0 / 88.0,
+            opaqueBackgroundPixelCount: 0,
+            backgroundSliverScore: 0,
+            rgbContaminationScore: 0,
+            edgeCompletenessScore: 1,
+            transparentBorderErrorPx: 0
+        )
+        let fullCanvasCutout = CardMatteService.Cutout(
+            image: UIImage.makeSolidForQualityGateTests(size: CGSize(width: 1503, height: 2100)),
+            cornerRadiusFraction: 0.04,
+            metrics: fullCanvasMetrics
+        )
+        let conservativeSeedBox = CardQuad(
+            topLeft: CGPoint(x: 0.10, y: 0.10),
+            topRight: CGPoint(x: 0.90, y: 0.10),
+            bottomRight: CGPoint(x: 0.90, y: 0.90),
+            bottomLeft: CGPoint(x: 0.10, y: 0.90)
+        )
+
+        let diagnostics = CardProcessingPipeline.cutoutKeepDiagnostics(
+            fullCanvasCutout,
+            boundarySource: "mlDetectorEdgeRefinedOuterCard",
+            rectifiedSize: CGSize(width: 1503, height: 2100),
+            preciseCorners: conservativeSeedBox
+        )
+        XCTAssertFalse(diagnostics.cleanRecoveredDetectorBoundary)
+        XCTAssertFalse(diagnostics.keep)
     }
 
     func testSegmenterRejectsSelfIntersectingPolygonCandidate() {

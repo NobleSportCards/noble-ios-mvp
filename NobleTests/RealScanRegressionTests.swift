@@ -4,6 +4,96 @@ import XCTest
 
 final class RealScanRegressionTests: XCTestCase {
     func testRealScanAuditAgainstDeviceExports() throws {
+        try self.runRealScanAudit(forceIncludeBackPipeline: false)
+    }
+
+    func testRealScanAuditIncludingBacksAgainstDeviceExports() throws {
+        try self.runRealScanAudit(forceIncludeBackPipeline: true)
+    }
+
+    func testGoldenAssetAuditAgainstBundledFixtures() throws {
+        let filterPath = "/tmp/noble_golden_asset_filter.txt"
+        let auditEnabled = FileManager.default.fileExists(atPath: "/tmp/noble_enable_golden_asset_audit")
+        let requestedFixtures = (try? String(contentsOfFile: filterPath, encoding: .utf8))?
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") } ?? []
+        guard auditEnabled || !requestedFixtures.isEmpty else {
+            throw XCTSkip("Create /tmp/noble_enable_golden_asset_audit or /tmp/noble_golden_asset_filter.txt to run the slow golden asset audit.")
+        }
+
+        let outputRoot = URL(
+            fileURLWithPath: ProcessInfo.processInfo.environment["NOBLE_GOLDEN_ASSET_AUDIT_OUTPUT"]
+                ?? "/tmp/noble_golden_asset_regression",
+            isDirectory: true
+        )
+        try? FileManager.default.removeItem(at: outputRoot)
+        try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true)
+
+        let allFixtureNames = (1 ... 10).map { String(format: "golden%02d", $0) }
+            + ["golden_user_front", "golden_user_back"]
+        let fixtureNames = requestedFixtures.isEmpty
+            ? allFixtureNames
+            : allFixtureNames.filter { requestedFixtures.contains($0) }
+        XCTAssertFalse(fixtureNames.isEmpty, "No bundled golden fixtures matched \(requestedFixtures).")
+        let strict = ProcessInfo.processInfo.environment["NOBLE_GOLDEN_ASSET_STRICT"] == "1"
+            || FileManager.default.fileExists(atPath: "/tmp/noble_golden_asset_strict")
+        var summaries: [[String: Any]] = []
+        var strictFailures: [String] = []
+
+        for fixtureName in fixtureNames {
+            print("Golden asset audit fixture: \(fixtureName)")
+            let image = try XCTUnwrap(UIImage(named: fixtureName), "Missing bundled golden fixture \(fixtureName).")
+            let capture = CaptureResult(
+                frontFrames: [image],
+                frontQuadHint: nil,
+                backFrames: nil,
+                backQuadHint: nil,
+                holderType: .toploader
+            )
+            let asset = CardProcessingPipeline.process(capture)
+            let fixtureOutput = outputRoot.appendingPathComponent(fixtureName, isDirectory: true)
+            try FileManager.default.createDirectory(at: fixtureOutput, withIntermediateDirectories: true)
+            try asset.rectifiedFront.jpegData(compressionQuality: 0.9)?
+                .write(to: fixtureOutput.appendingPathComponent("front_rectified_current.jpg"))
+            try asset.cutoutFront?.pngData()?
+                .write(to: fixtureOutput.appendingPathComponent("front_cutout_current.png"))
+            let frontRawCutouts = try Self.rawCutoutDiagnostics(
+                image: image,
+                output: fixtureOutput,
+                side: "front",
+                includeFull: false
+            )
+            let report = try Self.reportDictionary(asset.frontReport)
+            summaries.append([
+                "id": fixtureName,
+                "frontInput": Self.inputDiagnostics(image),
+                "front": report,
+                "frontRawCutouts": frontRawCutouts
+            ])
+
+            if strict, asset.frontReport.retakeReason != nil || !asset.frontReport.cutoutSucceeded {
+                strictFailures.append(
+                    "\(fixtureName): retake=\(asset.frontReport.retakeReason ?? "nil") cutout=\(asset.frontReport.cutoutSucceeded)"
+                )
+            }
+        }
+
+        let summaryURL = outputRoot.appendingPathComponent("summary.json")
+        let summaryData = try JSONSerialization.data(
+            withJSONObject: summaries,
+            options: [.prettyPrinted, .sortedKeys]
+        )
+        try summaryData.write(to: summaryURL)
+        print("Golden asset audit summary: \(summaryURL.path)")
+
+        XCTAssertEqual(summaries.count, fixtureNames.count)
+        if strict, !strictFailures.isEmpty {
+            XCTFail("Strict golden asset audit failed: \(strictFailures.joined(separator: "; "))")
+        }
+    }
+
+    private func runRealScanAudit(forceIncludeBackPipeline: Bool? = nil) throws {
         let defaultRoot = "/tmp/noble_goal_scan_audit"
         let rootPath = ProcessInfo.processInfo.environment["NOBLE_REAL_SCAN_AUDIT_ROOT"]
             ?? (FileManager.default.fileExists(atPath: defaultRoot) ? defaultRoot : nil)
@@ -12,11 +102,21 @@ final class RealScanRegressionTests: XCTestCase {
         }
 
         let root = URL(fileURLWithPath: rootPath, isDirectory: true)
+        let defaultOutput = forceIncludeBackPipeline == true
+            ? "/tmp/noble_real_scan_regression_back"
+            : "/tmp/noble_real_scan_regression"
         let outputRoot = URL(
             fileURLWithPath: ProcessInfo.processInfo.environment["NOBLE_REAL_SCAN_AUDIT_OUTPUT"]
-                ?? "/tmp/noble_real_scan_regression",
+                ?? defaultOutput,
             isDirectory: true
         )
+        let includeFullCutoutDiagnostics = ProcessInfo.processInfo
+            .environment["NOBLE_REAL_SCAN_FULL_CUTOUT_DIAGNOSTICS"] == "1"
+        let includeBackPipeline = forceIncludeBackPipeline
+            ?? (ProcessInfo.processInfo.environment["NOBLE_REAL_SCAN_INCLUDE_BACK"] == "1")
+        let includeBackCutoutDiagnostics = includeBackPipeline
+            && (forceIncludeBackPipeline == true
+                || ProcessInfo.processInfo.environment["NOBLE_REAL_SCAN_BACK_CUTOUT_DIAGNOSTICS"] == "1")
         try? FileManager.default.removeItem(at: outputRoot)
         try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true)
 
@@ -36,7 +136,7 @@ final class RealScanRegressionTests: XCTestCase {
             let capture = CaptureResult(
                 frontFrames: [front],
                 frontQuadHint: nil,
-                backFrames: back.map { [$0] },
+                backFrames: includeBackPipeline ? back.map { [$0] } : nil,
                 backQuadHint: nil,
                 holderType: .raw
             )
@@ -56,12 +156,30 @@ final class RealScanRegressionTests: XCTestCase {
 
             let frontReport = try Self.reportDictionary(asset.frontReport)
             let backReport = try asset.backReport.map(Self.reportDictionary)
+            let frontRawCutouts = try Self.rawCutoutDiagnostics(
+                image: front,
+                output: scanOutput,
+                side: "front",
+                includeFull: includeFullCutoutDiagnostics
+            )
+            let backRawCutouts = includeBackCutoutDiagnostics
+                ? try back.map {
+                    try Self.rawCutoutDiagnostics(
+                        image: $0,
+                        output: scanOutput,
+                        side: "back",
+                        includeFull: includeFullCutoutDiagnostics
+                    )
+                }
+                : nil
             summaries.append([
                 "id": scan.lastPathComponent,
                 "frontInput": Self.inputDiagnostics(front),
                 "backInput": back.map(Self.inputDiagnostics) as Any,
                 "front": frontReport,
-                "back": backReport as Any
+                "back": backReport as Any,
+                "frontRawCutouts": frontRawCutouts,
+                "backRawCutouts": backRawCutouts as Any
             ])
         }
 
@@ -83,6 +201,139 @@ final class RealScanRegressionTests: XCTestCase {
             }
         }
         return nil
+    }
+
+    private static func rawCutoutDiagnostics(
+        image: UIImage,
+        output: URL,
+        side: String,
+        includeFull: Bool
+    ) throws -> [String: Any] {
+        let reduction = GlareReducer.compositeRectifiedWithReport(
+            frames: [image],
+            liveQuadHint: nil,
+            manualQuad: nil,
+            videoFieldOfView: nil
+        )
+        let rectification = reduction.rectification
+        let texture = TextureEnhancer.viewerFaithful(rectification.image) ?? rectification.image
+        try texture.jpegData(compressionQuality: 0.9)?
+            .write(to: output.appendingPathComponent("\(side)_texture_for_raw_cutout.jpg"))
+
+        let interactive = CardMatteService.makeCutout(
+            from: texture,
+            holderType: .raw,
+            cornerRadiusFraction: rectification.cornerRadiusFraction,
+            preciseCorners: rectification.preciseCorners,
+            segmentationPolygon: rectification.alphaPolygon,
+            boundaryRefinement: .interactive
+        )
+        let quadOnly = CardMatteService.makeCutout(
+            from: texture,
+            holderType: .raw,
+            cornerRadiusFraction: rectification.cornerRadiusFraction,
+            preciseCorners: rectification.preciseCorners,
+            segmentationPolygon: nil,
+            boundaryRefinement: .interactive
+        )
+        let full = includeFull
+            ? CardMatteService.makeCutout(
+                from: texture,
+                holderType: .raw,
+                cornerRadiusFraction: rectification.cornerRadiusFraction,
+                preciseCorners: rectification.preciseCorners,
+                segmentationPolygon: rectification.alphaPolygon,
+                boundaryRefinement: .full
+            )
+            : nil
+
+        try interactive?.image.pngData()?
+            .write(to: output.appendingPathComponent("\(side)_raw_cutout_interactive.png"))
+        try quadOnly?.image.pngData()?
+            .write(to: output.appendingPathComponent("\(side)_raw_cutout_quad_only.png"))
+        if includeFull {
+            try full?.image.pngData()?
+                .write(to: output.appendingPathComponent("\(side)_raw_cutout_full.png"))
+        }
+
+        let source = rectification.boundaryFit?.candidate?.source ?? "unknownBoundary"
+        var diagnostics: [String: Any] = [
+            "source": source,
+            "textureWidth": Int(texture.size.width.rounded()),
+            "textureHeight": Int(texture.size.height.rounded())
+        ]
+        diagnostics["interactive"] = Self.rawCutoutDictionary(
+            interactive,
+            boundarySource: source,
+            rectifiedSize: texture.size,
+            preciseCorners: rectification.preciseCorners
+        ) as Any
+        diagnostics["quadOnly"] = Self.rawCutoutDictionary(
+            quadOnly,
+            boundarySource: source,
+            rectifiedSize: texture.size,
+            preciseCorners: rectification.preciseCorners
+        ) as Any
+        diagnostics["full"] = Self.rawCutoutDictionary(
+            full,
+            boundarySource: source,
+            rectifiedSize: texture.size,
+            preciseCorners: rectification.preciseCorners
+        ) as Any
+        return diagnostics
+    }
+
+    private static func rawCutoutDictionary(
+        _ cutout: CardMatteService.Cutout?,
+        boundarySource: String,
+        rectifiedSize: CGSize,
+        preciseCorners: CardQuad?
+    ) -> [String: Any]? {
+        guard let cutout else { return nil }
+        let keepDiagnostics = CardProcessingPipeline.cutoutKeepDiagnostics(
+            cutout,
+            boundarySource: boundarySource,
+            rectifiedSize: rectifiedSize,
+            preciseCorners: preciseCorners
+        )
+        return [
+            "width": Int(cutout.image.size.width.rounded()),
+            "height": Int(cutout.image.size.height.rounded()),
+            "keep": keepDiagnostics.keep,
+            "keepDiagnostics": Self.keepDiagnosticsDictionary(keepDiagnostics),
+            "metrics": Self.cutoutMetricsDictionary(cutout.metrics)
+        ]
+    }
+
+    private static func keepDiagnosticsDictionary(
+        _ diagnostics: CardProcessingPipeline.CutoutKeepDiagnostics
+    ) -> [String: Any] {
+        var output: [String: Any] = [
+            "cutoutWidth": diagnostics.cutoutSize.width,
+            "cutoutHeight": diagnostics.cutoutSize.height,
+            "oversizePx": diagnostics.oversizePx,
+            "oversizeTolerancePx": diagnostics.oversizeTolerancePx,
+            "oversizeScore": diagnostics.oversizeScore,
+            "cleanRecoveredDetectorBoundary": diagnostics.cleanRecoveredDetectorBoundary,
+            "keep": diagnostics.keep
+        ]
+        if let expected = diagnostics.expectedCardSize {
+            output["expectedWidth"] = expected.width
+            output["expectedHeight"] = expected.height
+        }
+        return output
+    }
+
+    private static func cutoutMetricsDictionary(_ metrics: CardMatteService.CutoutMetrics) -> [String: Any] {
+        [
+            "alphaBounds": Self.rectDictionary(metrics.alphaBounds),
+            "alphaBBoxAspect": metrics.alphaBBoxAspect,
+            "opaqueBackgroundPixelCount": metrics.opaqueBackgroundPixelCount,
+            "backgroundSliverScore": metrics.backgroundSliverScore,
+            "rgbContaminationScore": metrics.rgbContaminationScore,
+            "edgeCompletenessScore": metrics.edgeCompletenessScore,
+            "transparentBorderErrorPx": metrics.transparentBorderErrorPx
+        ]
     }
 
     private static func reportDictionary(_ report: ProcessingQualityReport) throws -> [String: Any] {
