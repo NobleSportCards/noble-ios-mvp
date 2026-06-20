@@ -177,6 +177,11 @@ enum CardProcessingPipeline {
         let report: ProcessingQualityReport
     }
 
+    private struct CutoutDecision {
+        let kept: CardMatteService.Cutout?
+        let candidate: CardMatteService.Cutout?
+    }
+
     private static func processSide(
         _ side: CaptureSideOutput,
         holderType: HolderType,
@@ -193,11 +198,13 @@ enum CardProcessingPipeline {
             rectification: reduction.rectification
         )
         let texture = TextureEnhancer.viewerFaithful(rectification.image) ?? rectification.image
-        let cutout = self.makeCutout(from: texture, holderType: holderType, rectification: rectification)
+        let cutoutDecision = self.makeCutoutDecision(from: texture, holderType: holderType, rectification: rectification)
+        let cutout = cutoutDecision.kept
 
         let report = self.makeProcessingReport(
             rectification: rectification,
             cutout: cutout,
+            diagnosticCutout: cutoutDecision.candidate,
             reduction: reduction
         )
         let original = side.frames[safe: reduction.selectedFrameIndex]?.normalizedUp()
@@ -258,7 +265,8 @@ enum CardProcessingPipeline {
             "REFINING \(sideName) EDGE",
             detail: "Building the transparent preview from the detected outer border."
         )
-        let cutout = self.makeCutout(from: texture, holderType: holderType, rectification: rectification)
+        let cutoutDecision = self.makeCutoutDecision(from: texture, holderType: holderType, rectification: rectification)
+        let cutout = cutoutDecision.kept
 
         await stage(
             0.88,
@@ -268,6 +276,7 @@ enum CardProcessingPipeline {
         let report = self.makeProcessingReport(
             rectification: rectification,
             cutout: cutout,
+            diagnosticCutout: cutoutDecision.candidate,
             reduction: reduction
         )
         let original = side.frames[safe: reduction.selectedFrameIndex]?.normalizedUp()
@@ -342,6 +351,14 @@ enum CardProcessingPipeline {
         holderType: HolderType,
         rectification: RectificationOutput
     ) -> CardMatteService.Cutout? {
+        self.makeCutoutDecision(from: texture, holderType: holderType, rectification: rectification).kept
+    }
+
+    private static func makeCutoutDecision(
+        from texture: UIImage,
+        holderType: HolderType,
+        rectification: RectificationOutput
+    ) -> CutoutDecision {
         let boundarySource = rectification.boundaryFit?.candidate?.source ?? "unknownBoundary"
         if boundarySource == "opencvOuterCard",
            let trusted = CardMatteService.makeTrustedRectifiedCutout(
@@ -349,7 +366,7 @@ enum CardProcessingPipeline {
                cornerRadiusFraction: rectification.cornerRadiusFraction
            )
         {
-            return trusted
+            return CutoutDecision(kept: trusted, candidate: trusted)
         }
 
         guard let cutout = CardMatteService.makeCutout(
@@ -359,14 +376,15 @@ enum CardProcessingPipeline {
             preciseCorners: rectification.preciseCorners,
             segmentationPolygon: rectification.alphaPolygon,
             boundaryRefinement: .interactive
-        ) else { return nil }
+        ) else { return CutoutDecision(kept: nil, candidate: nil) }
 
-        return self.shouldKeepCutout(
+        let keep = self.shouldKeepCutout(
             cutout,
             boundarySource: boundarySource,
             rectifiedSize: self.pixelSize(of: texture),
             preciseCorners: rectification.preciseCorners
-        ) ? cutout : nil
+        )
+        return CutoutDecision(kept: keep ? cutout : nil, candidate: cutout)
     }
 
     struct CutoutKeepDiagnostics: Equatable {
@@ -451,6 +469,7 @@ enum CardProcessingPipeline {
     private static func makeProcessingReport(
         rectification: RectificationOutput,
         cutout: CardMatteService.Cutout?,
+        diagnosticCutout: CardMatteService.Cutout? = nil,
         reduction: GlareReductionResult
     ) -> ProcessingQualityReport {
         let size = rectification.image.size
@@ -460,9 +479,10 @@ enum CardProcessingPipeline {
         } ?? (rectification.usedCropFallback ? 90 : 0)
 
         let boundarySource = rectification.boundaryFit?.candidate?.source ?? "unknownBoundary"
+        let measuredCutout = cutout ?? diagnosticCutout
         let border = self.borderMetrics(
             rectified: rectification.image,
-            cutout: cutout,
+            cutout: measuredCutout,
             preciseCorners: rectification.preciseCorners,
             boundarySource: boundarySource
         )
@@ -505,7 +525,11 @@ enum CardProcessingPipeline {
         return ProcessingQualityReport(
             usedCropFallback: rectification.usedCropFallback,
             skewDegrees: skew,
-            cornerRadiusFraction: Double(cutout?.cornerRadiusFraction ?? rectification.cornerRadiusFraction),
+            cornerRadiusFraction: Double(
+                cutout?.cornerRadiusFraction
+                    ?? diagnosticCutout?.cornerRadiusFraction
+                    ?? rectification.cornerRadiusFraction
+            ),
             aspect: aspect,
             cutoutSucceeded: cutout != nil,
             fallbackReason: self.fallbackReason(

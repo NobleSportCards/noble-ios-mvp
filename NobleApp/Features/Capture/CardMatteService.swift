@@ -27,6 +27,11 @@ enum CardMatteService {
         case interactive
     }
 
+    private enum CutoutMetricsMode {
+        case full
+        case authoritativePolygon
+    }
+
     struct CutoutMetrics {
         let alphaBounds: CGRect
         let alphaBBoxAspect: CGFloat
@@ -346,7 +351,8 @@ enum CardMatteService {
             height: height,
             points: points,
             padding: self.cutoutPaddingPx,
-            trimExteriorBackground: boundaryRefinement == .full
+            trimExteriorBackground: boundaryRefinement == .full,
+            metricsMode: boundaryRefinement == .interactive ? .authoritativePolygon : .full
         ) else { return nil }
 
         if boundaryRefinement == .interactive {
@@ -580,6 +586,55 @@ enum CardMatteService {
                     cornerRadiusFraction: radiusFraction,
                     metrics: insetResult.metrics
                 )
+            }
+
+            if resultPenalty > self.maxAutoBackgroundSliverScore {
+                if let scannedQuad = self.outerCardQuadByEdgeScan(cg: cg, width: width, height: height) {
+                    let scannedShortSide = self.shortSide(points: scannedQuad)
+                    if scannedShortSide >= 16,
+                       let scannedResult = self.compositeRoundedQuadCandidate(
+                           cg: cg,
+                           width: width,
+                           height: height,
+                           points: scannedQuad,
+                           radiusFraction: radiusFraction,
+                           padding: self.cutoutPaddingPx
+                       ),
+                       self.shouldPreferCleanerBackgroundCandidate(
+                           scannedResult.metrics,
+                           over: result.metrics,
+                           baselinePenalty: resultPenalty
+                       )
+                    {
+                        return Cutout(
+                            image: UIImage(cgImage: scannedResult.image, scale: 1, orientation: .up),
+                            cornerRadiusFraction: radiusFraction,
+                            metrics: scannedResult.metrics
+                        )
+                    }
+                }
+
+                if let scannedRect = self.outerCardRectByEdgeScan(cg: cg, width: width, height: height),
+                   let scannedResult = self.compositeRoundedRectCandidate(
+                       cg: cg,
+                       width: width,
+                       height: height,
+                       rect: scannedRect,
+                       radiusFraction: radiusFraction,
+                       padding: self.cutoutPaddingPx
+                   ),
+                   self.shouldPreferCleanerBackgroundCandidate(
+                       scannedResult.metrics,
+                       over: result.metrics,
+                       baselinePenalty: resultPenalty
+                   )
+                {
+                    return Cutout(
+                        image: UIImage(cgImage: scannedResult.image, scale: 1, orientation: .up),
+                        cornerRadiusFraction: radiusFraction,
+                        metrics: scannedResult.metrics
+                    )
+                }
             }
 
             if !usedPhysicalQuadClamp {
@@ -1003,7 +1058,8 @@ enum CardMatteService {
         height: Int,
         points: [CGPoint],
         padding: CGFloat,
-        trimExteriorBackground: Bool = true
+        trimExteriorBackground: Bool = true,
+        metricsMode: CutoutMetricsMode = .full
     ) -> (image: CGImage, metrics: CutoutMetrics)? {
         guard points.count >= 6 else { return nil }
         var alpha = self.polygonAlpha(width: width, height: height, points: points)
@@ -1012,7 +1068,7 @@ enum CardMatteService {
         }
         let crop = self.cropRect(forAlpha: alpha, width: width, height: height, padding: padding)
             ?? self.boundingRect(points: points).insetBy(dx: -padding, dy: -padding)
-        return self.composite(rgb: cg, alpha: alpha, width: width, height: height, crop: crop)
+        return self.composite(rgb: cg, alpha: alpha, width: width, height: height, crop: crop, metricsMode: metricsMode)
     }
 
     private static func restoreInteriorAlphaGaps(
@@ -2392,14 +2448,17 @@ enum CardMatteService {
             innerEdgeSample: innerEdgeSample,
             allowTexturedFallback: true
         ).filter { self.looksLikeSceneBackground($0) && !self.looksLikeCardBorderSample($0) }
-        let warmBackgroundSamples = separatedBackgroundSamples.filter { self.isWarmWoodSample($0) }
-        let backgroundSamples = warmBackgroundSamples.isEmpty ? separatedBackgroundSamples : warmBackgroundSamples
-        let warmDominantBackground = !warmBackgroundSamples.isEmpty
         let rawSceneSamples = rawBackgroundSamples.filter {
             self.looksLikeSceneBackground($0) && !self.looksLikeCardBorderSample($0)
         }
         let rawWarmSceneSamples = rawSceneSamples.filter { self.isWarmWoodSample($0) }
         let strictSceneSamples = rawWarmSceneSamples.isEmpty ? rawSceneSamples : rawWarmSceneSamples
+        let trimCandidateSamples = separatedBackgroundSamples.isEmpty
+            ? strictSceneSamples
+            : separatedBackgroundSamples
+        let warmBackgroundSamples = trimCandidateSamples.filter { self.isWarmWoodSample($0) }
+        let backgroundSamples = warmBackgroundSamples.isEmpty ? trimCandidateSamples : warmBackgroundSamples
+        let warmDominantBackground = !warmBackgroundSamples.isEmpty
         guard !backgroundSamples.isEmpty else { return alpha }
         let haloCandidateAlpha = self.trimLowAlphaBackgroundHalo(
             rgba: rgba,
@@ -3636,7 +3695,12 @@ enum CardMatteService {
     /// Builds a straight-alpha RGBA CGImage (RGB from the source, A from the
     /// rounded-rect mask) and crops it to the card bounds.
     private static func composite(
-        rgb cg: CGImage, alpha: [UInt8], width: Int, height: Int, crop: CGRect
+        rgb cg: CGImage,
+        alpha: [UInt8],
+        width: Int,
+        height: Int,
+        crop: CGRect,
+        metricsMode: CutoutMetricsMode = .full
     ) -> (image: CGImage, metrics: CutoutMetrics)? {
         let rgbSpace = CGColorSpaceCreateDeviceRGB()
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
@@ -3673,7 +3737,8 @@ enum CardMatteService {
             sourceRgba: sourceRgba,
             width: width,
             height: height,
-            crop: requestedCrop
+            crop: requestedCrop,
+            mode: metricsMode
         )
         guard cropRect.width >= 1, cropRect.height >= 1 else { return (full, metrics) }
         if requestedCrop == cropRect {
@@ -3839,7 +3904,13 @@ enum CardMatteService {
     #endif
 
     private static func cutoutMetrics(
-        alpha: [UInt8], rgba: [UInt8], sourceRgba: [UInt8], width: Int, height: Int, crop: CGRect
+        alpha: [UInt8],
+        rgba: [UInt8],
+        sourceRgba: [UInt8],
+        width: Int,
+        height: Int,
+        crop: CGRect,
+        mode: CutoutMetricsMode = .full
     ) -> CutoutMetrics {
         guard let alphaBounds = self.alphaBoundingBox(alpha, width: width, height: height, threshold: 8) else {
             return .empty
@@ -3886,7 +3957,12 @@ enum CardMatteService {
             }
         }
 
-        let contaminationStride = width * height > 2_000_000 ? 2 : 1
+        let contaminationStride: Int = switch mode {
+        case .full:
+            width * height > 2_000_000 ? 2 : 1
+        case .authoritativePolygon:
+            width * height > 2_000_000 ? 4 : 2
+        }
         for y in stride(from: minY, through: maxY, by: contaminationStride) {
             for x in stride(from: minX, through: maxX, by: contaminationStride) {
                 let idx = y * width + x
@@ -3927,13 +4003,24 @@ enum CardMatteService {
         let transparentBorderError = CGFloat(opaqueBorder) + ceil(extrapolatedPadding)
         let borderPixels = max(1, 2 * ((maxX - minX + 1) + (maxY - minY + 1)))
         let edgeCompleteness = max(0, 1 - Double(opaqueBorder) / Double(borderPixels))
-        let backgroundSliverScore = self.opaqueBackgroundSliverScore(
-            rgba: sourceRgba,
-            alpha: alpha,
-            width: width,
-            height: height,
-            alphaBox: alphaBounds
-        )
+        let backgroundSliverScore: Double = switch mode {
+        case .full:
+            self.opaqueBackgroundSliverScore(
+                rgba: sourceRgba,
+                alpha: alpha,
+                width: width,
+                height: height,
+                alphaBox: alphaBounds
+            )
+        case .authoritativePolygon:
+            self.fastAuthoritativePolygonBackgroundSliverScore(
+                rgba: sourceRgba,
+                alpha: alpha,
+                width: width,
+                height: height,
+                alphaBox: alphaBounds
+            )
+        }
         let alphaMinX = max(0, Int(alphaBounds.minX))
         let alphaMinY = max(0, Int(alphaBounds.minY))
         let alphaMaxX = min(width - 1, Int(alphaBounds.maxX) - 1)
@@ -4320,6 +4407,163 @@ enum CardMatteService {
         )
     }
 
+    private static func fastAuthoritativePolygonBackgroundSliverScore(
+        rgba: [UInt8],
+        alpha: [UInt8],
+        width: Int,
+        height: Int,
+        alphaBox: CGRect
+    ) -> Double {
+        guard rgba.count == width * height * 4,
+              alpha.count == width * height
+        else { return 0 }
+
+        let rawBackgroundSamples = self.outerBackgroundColorSamples(
+            rgba: rgba,
+            alpha: alpha,
+            width: width,
+            height: height,
+            alphaBox: alphaBox
+        )
+        guard !rawBackgroundSamples.isEmpty else { return 0 }
+        let innerEdgeSample = self.innerEdgeColorSample(
+            rgba: rgba,
+            alpha: alpha,
+            width: width,
+            height: height,
+            alphaBox: alphaBox
+        )
+        let separated = self.backgroundSamplesSeparatedFromCard(
+            rawBackgroundSamples,
+            innerEdgeSample: innerEdgeSample,
+            allowTexturedFallback: true
+        ).filter { self.looksLikeSceneBackground($0) && !self.looksLikeCardBorderSample($0) }
+        let warmSamples = separated.filter { self.isWarmWoodSample($0) }
+        let backgroundSamples = Array((warmSamples.isEmpty ? separated : warmSamples).prefix(8))
+        guard !backgroundSamples.isEmpty else { return 0 }
+
+        let minX = max(0, Int(alphaBox.minX))
+        let minY = max(0, Int(alphaBox.minY))
+        let maxX = min(width - 1, Int(alphaBox.maxX) - 1)
+        let maxY = min(height - 1, Int(alphaBox.maxY) - 1)
+        guard minX <= maxX, minY <= maxY else { return 0 }
+
+        let shortSide = max(1, min(maxX - minX + 1, maxY - minY + 1))
+        let band = max(8, min(34, Int((CGFloat(shortSide) * 0.024).rounded())))
+        let pixelCount = width * height
+        let step = pixelCount > 2_000_000 ? 4 : 2
+
+        func matchesExteriorBackground(_ idx: Int) -> Bool {
+            let o = idx * 4
+            let pixel = (Double(rgba[o]), Double(rgba[o + 1]), Double(rgba[o + 2]))
+            return backgroundSamples.contains { bg in
+                let distance = self.colorDistance(pixel, (bg.r, bg.g, bg.b))
+                let threshold = self.isWarmWoodSample(bg)
+                    ? max(38, min(82, bg.meanDistance + 38))
+                    : max(28, min(62, bg.meanDistance + 24))
+                guard distance <= threshold else { return false }
+                if self.isWarmWoodSample(bg), !self.isWarmWoodPixel(pixel) { return false }
+                if self.looksLikeProtectedCardEdgePixel(pixel, against: bg) { return false }
+                if let inner = innerEdgeSample {
+                    let innerDistance = self.colorDistance(pixel, (inner.r, inner.g, inner.b))
+                    if innerDistance <= distance + 12 { return false }
+                    if innerDistance < distance * 1.10 + 16 { return false }
+                }
+                return true
+            }
+        }
+
+        var sampledOpaque = 0
+        var backgroundLike = 0
+        var runLike = 0
+        let minRunDepth = max(3, min(8, Int((CGFloat(shortSide) * 0.0035).rounded())))
+
+        for y in stride(from: minY, through: maxY, by: step) {
+            var leftRun = 0
+            var x = minX
+            var scanned = 0
+            while x <= maxX && scanned <= band {
+                let idx = y * width + x
+                if alpha[idx] > 192 {
+                    sampledOpaque += 1
+                    if matchesExteriorBackground(idx) {
+                        backgroundLike += 1
+                        leftRun += 1
+                    } else {
+                        break
+                    }
+                }
+                x += step
+                scanned += step
+            }
+            if leftRun >= minRunDepth { runLike += leftRun }
+
+            var rightRun = 0
+            x = maxX
+            scanned = 0
+            while x >= minX && scanned <= band {
+                let idx = y * width + x
+                if alpha[idx] > 192 {
+                    sampledOpaque += 1
+                    if matchesExteriorBackground(idx) {
+                        backgroundLike += 1
+                        rightRun += 1
+                    } else {
+                        break
+                    }
+                }
+                x -= step
+                scanned += step
+            }
+            if rightRun >= minRunDepth { runLike += rightRun }
+        }
+
+        for x in stride(from: minX, through: maxX, by: step) {
+            var topRun = 0
+            var y = minY
+            var scanned = 0
+            while y <= maxY && scanned <= band {
+                let idx = y * width + x
+                if alpha[idx] > 192 {
+                    sampledOpaque += 1
+                    if matchesExteriorBackground(idx) {
+                        backgroundLike += 1
+                        topRun += 1
+                    } else {
+                        break
+                    }
+                }
+                y += step
+                scanned += step
+            }
+            if topRun >= minRunDepth { runLike += topRun }
+
+            var bottomRun = 0
+            y = maxY
+            scanned = 0
+            while y >= minY && scanned <= band {
+                let idx = y * width + x
+                if alpha[idx] > 192 {
+                    sampledOpaque += 1
+                    if matchesExteriorBackground(idx) {
+                        backgroundLike += 1
+                        bottomRun += 1
+                    } else {
+                        break
+                    }
+                }
+                y -= step
+                scanned += step
+            }
+            if bottomRun >= minRunDepth { runLike += bottomRun }
+        }
+
+        guard sampledOpaque > 0 else { return 0 }
+        let scatteredScore = Double(backgroundLike) / Double(sampledOpaque)
+        let runScore = Double(runLike) / Double(sampledOpaque)
+        return max(runScore, scatteredScore >= 0.08 ? scatteredScore * 0.30 : 0)
+    }
+
     private static func outerBackgroundColorSamples(
         rgba: [UInt8],
         alpha: [UInt8],
@@ -4423,6 +4667,40 @@ enum CardMatteService {
         }
         if maxX < width - 1 {
             appendVerticalSamples(xs: range(maxX + 1, maxX + band, limit: width))
+        }
+        // When an over-wide detector/manual matte covers the table all the way
+        // to the rectified canvas edge, there may be no transparent pixels
+        // outside alpha to sample. In that case, sample the outer canvas in
+        // tiles as a candidate exterior, then let the normal scene/background
+        // separation filters reject real card borders.
+        let canvasBand = max(3, min(18, band / 3))
+        func appendCanvasHorizontalSamples(ys: ClosedRange<Int>?) {
+            let tileWidth = max(1, Int(ceil(Double(width) / Double(tileCount))))
+            for start in stride(from: 0, through: width - 1, by: tileWidth) {
+                let end = min(width - 1, start + tileWidth - 1)
+                samples.append(sample(range(start, end, limit: width), ys, accept: { _ in true }))
+            }
+        }
+
+        func appendCanvasVerticalSamples(xs: ClosedRange<Int>?) {
+            let tileHeight = max(1, Int(ceil(Double(height) / Double(tileCount))))
+            for start in stride(from: 0, through: height - 1, by: tileHeight) {
+                let end = min(height - 1, start + tileHeight - 1)
+                samples.append(sample(xs, range(start, end, limit: height), accept: { _ in true }))
+            }
+        }
+
+        if minY <= 1 {
+            appendCanvasHorizontalSamples(ys: range(0, canvasBand - 1, limit: height))
+        }
+        if maxY >= height - 2 {
+            appendCanvasHorizontalSamples(ys: range(height - canvasBand, height - 1, limit: height))
+        }
+        if minX <= 1 {
+            appendCanvasVerticalSamples(xs: range(0, canvasBand - 1, limit: width))
+        }
+        if maxX >= width - 2 {
+            appendCanvasVerticalSamples(xs: range(width - canvasBand, width - 1, limit: width))
         }
         samples.removeAll { $0.count < 12 || $0.meanDistance > 74 }
         if interior.count >= 32 {

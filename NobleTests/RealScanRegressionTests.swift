@@ -3,12 +3,12 @@ import UIKit
 import XCTest
 
 final class RealScanRegressionTests: XCTestCase {
-    func testRealScanAuditAgainstDeviceExports() throws {
-        try self.runRealScanAudit(forceIncludeBackPipeline: false)
+    func testRealScanAuditAgainstDeviceExports() async throws {
+        try await self.runRealScanAudit(forceIncludeBackPipeline: false)
     }
 
-    func testRealScanAuditIncludingBacksAgainstDeviceExports() throws {
-        try self.runRealScanAudit(forceIncludeBackPipeline: true)
+    func testRealScanAuditIncludingBacksAgainstDeviceExports() async throws {
+        try await self.runRealScanAudit(forceIncludeBackPipeline: true)
     }
 
     func testGoldenAssetAuditAgainstBundledFixtures() throws {
@@ -387,7 +387,7 @@ final class RealScanRegressionTests: XCTestCase {
         try data.write(to: url)
     }
 
-    private func runRealScanAudit(forceIncludeBackPipeline: Bool? = nil) throws {
+    private func runRealScanAudit(forceIncludeBackPipeline: Bool? = nil) async throws {
         let defaultRoot = "/tmp/noble_goal_scan_audit"
         let rootPath = Self.optInPath(
             environmentKey: "NOBLE_REAL_SCAN_AUDIT_ROOT",
@@ -417,6 +417,11 @@ final class RealScanRegressionTests: XCTestCase {
         let includeBackCutoutDiagnostics = includeBackPipeline
             && (forceIncludeBackPipeline == true
                 || ProcessInfo.processInfo.environment["NOBLE_REAL_SCAN_BACK_CUTOUT_DIAGNOSTICS"] == "1")
+        let useInstrumentedProcessing = ProcessInfo.processInfo.environment["NOBLE_REAL_SCAN_PROGRESS_AUDIT"] == "1"
+            || FileManager.default.fileExists(atPath: "/tmp/noble_real_scan_progress_audit")
+        let skipRawCutoutDiagnostics = ProcessInfo.processInfo
+            .environment["NOBLE_REAL_SCAN_SKIP_RAW_CUTOUT_DIAGNOSTICS"] == "1"
+            || FileManager.default.fileExists(atPath: "/tmp/noble_real_scan_skip_raw_cutout_diagnostics")
         try? FileManager.default.removeItem(at: outputRoot)
         try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true)
 
@@ -447,7 +452,27 @@ final class RealScanRegressionTests: XCTestCase {
             )
             scanSummary["stage"] = "CardProcessingPipeline.process"
             try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("pipeline_partial.json"))
-            let asset = CardProcessingPipeline.process(capture)
+            let asset: ProcessedCardAsset
+            if useInstrumentedProcessing {
+                let scanID = scan.lastPathComponent
+                let partialURL = scanOutput.appendingPathComponent("pipeline_partial.json")
+                asset = await CardProcessingPipeline.processCloudPreferred(
+                    capture,
+                    cloudService: nil,
+                    progress: { update in
+                        let progressSummary: [String: Any] = [
+                            "id": scanID,
+                            "stage": "CardProcessingPipeline.progress",
+                            "fraction": update.fraction,
+                            "title": update.title,
+                            "detail": update.detail
+                        ]
+                        try? Self.writeJSON(progressSummary, to: partialURL)
+                    }
+                )
+            } else {
+                asset = CardProcessingPipeline.process(capture)
+            }
             scanSummary["stage"] = "writingArtifacts"
             try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("pipeline_partial.json"))
             try asset.rectifiedFront.jpegData(compressionQuality: 0.9)?
@@ -463,13 +488,17 @@ final class RealScanRegressionTests: XCTestCase {
 
             let frontReport = try Self.reportDictionary(asset.frontReport)
             let backReport = try asset.backReport.map(Self.reportDictionary)
-            let frontRawCutouts = try Self.rawCutoutDiagnostics(
-                image: front,
-                output: scanOutput,
-                side: "front",
-                includeFull: includeFullCutoutDiagnostics
-            )
-            let backRawCutouts = includeBackCutoutDiagnostics
+            scanSummary["stage"] = "rawFrontCutoutDiagnostics"
+            try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("pipeline_partial.json"))
+            let frontRawCutouts = skipRawCutoutDiagnostics
+                ? nil
+                : try Self.rawCutoutDiagnostics(
+                    image: front,
+                    output: scanOutput,
+                    side: "front",
+                    includeFull: includeFullCutoutDiagnostics
+                )
+            let backRawCutouts = includeBackCutoutDiagnostics && !skipRawCutoutDiagnostics
                 ? try back.map {
                     scanSummary["stage"] = "rawBackCutoutDiagnostics"
                     try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("pipeline_partial.json"))
@@ -488,8 +517,8 @@ final class RealScanRegressionTests: XCTestCase {
                 "backInput": back.map(Self.inputDiagnostics) as Any,
                 "front": frontReport,
                 "back": backReport as Any,
-                "frontRawCutouts": frontRawCutouts,
-                "backRawCutouts": backRawCutouts as Any
+                "frontRawCutouts": frontRawCutouts as Any? ?? NSNull(),
+                "backRawCutouts": backRawCutouts as Any? ?? NSNull()
             ]
             try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("pipeline_summary.json"))
             summaries.append(scanSummary)
