@@ -345,8 +345,18 @@ enum CardMatteService {
             width: width,
             height: height,
             points: points,
-            padding: self.cutoutPaddingPx
+            padding: self.cutoutPaddingPx,
+            trimExteriorBackground: boundaryRefinement == .full
         ) else { return nil }
+
+        if boundaryRefinement == .interactive {
+            guard self.isUsableSegmentationPolygonCutout(result.metrics) else { return nil }
+            return Cutout(
+                image: UIImage(cgImage: result.image, scale: 1, orientation: .up),
+                cornerRadiusFraction: detectedRadius > 0 ? detectedRadius : self.cornerRadiusFraction,
+                metrics: result.metrics
+            )
+        }
 
         var baselinePenalty = self.cutoutBackgroundPenalty(result.metrics)
         if let localRect = self.localOuterCardRectByEdgeScan(
@@ -992,11 +1002,14 @@ enum CardMatteService {
         width: Int,
         height: Int,
         points: [CGPoint],
-        padding: CGFloat
+        padding: CGFloat,
+        trimExteriorBackground: Bool = true
     ) -> (image: CGImage, metrics: CutoutMetrics)? {
         guard points.count >= 6 else { return nil }
         var alpha = self.polygonAlpha(width: width, height: height, points: points)
-        alpha = self.trimConnectedBackgroundFringe(cg: cg, alpha: alpha, width: width, height: height)
+        if trimExteriorBackground {
+            alpha = self.trimConnectedBackgroundFringe(cg: cg, alpha: alpha, width: width, height: height)
+        }
         let crop = self.cropRect(forAlpha: alpha, width: width, height: height, padding: padding)
             ?? self.boundingRect(points: points).insetBy(dx: -padding, dy: -padding)
         return self.composite(rgb: cg, alpha: alpha, width: width, height: height, crop: crop)
@@ -3847,17 +3860,35 @@ enum CardMatteService {
         var fringeTransparent = 0
         var contaminated = 0
 
-        for y in minY ... maxY {
-            for x in minX ... maxX {
-                let idx = y * width + x
-                let a = alpha[idx]
-                let atCropBorder = x == requestedMinX || x == requestedMaxX || y == requestedMinY || y == requestedMaxY
-                if atCropBorder, a > 16 { opaqueBorder += 1 }
+        func countOpaqueCropBorderPixel(x: Int, y: Int) {
+            guard x >= minX, x <= maxX, y >= minY, y <= maxY else { return }
+            if alpha[y * width + x] > 16 { opaqueBorder += 1 }
+        }
+
+        if requestedMinY >= minY, requestedMinY <= maxY {
+            for x in minX ... maxX { countOpaqueCropBorderPixel(x: x, y: requestedMinY) }
+        }
+        if requestedMaxY != requestedMinY, requestedMaxY >= minY, requestedMaxY <= maxY {
+            for x in minX ... maxX { countOpaqueCropBorderPixel(x: x, y: requestedMaxY) }
+        }
+        if requestedMinX >= minX, requestedMinX <= maxX, minY <= maxY {
+            let y0 = max(minY, requestedMinY + 1)
+            let y1 = min(maxY, requestedMaxY - 1)
+            if y0 <= y1 {
+                for y in y0 ... y1 { countOpaqueCropBorderPixel(x: requestedMinX, y: y) }
+            }
+        }
+        if requestedMaxX != requestedMinX, requestedMaxX >= minX, requestedMaxX <= maxX, minY <= maxY {
+            let y0 = max(minY, requestedMinY + 1)
+            let y1 = min(maxY, requestedMaxY - 1)
+            if y0 <= y1 {
+                for y in y0 ... y1 { countOpaqueCropBorderPixel(x: requestedMaxX, y: y) }
             }
         }
 
-        for y in minY ... maxY {
-            for x in minX ... maxX {
+        let contaminationStride = width * height > 2_000_000 ? 2 : 1
+        for y in stride(from: minY, through: maxY, by: contaminationStride) {
+            for x in stride(from: minX, through: maxX, by: contaminationStride) {
                 let idx = y * width + x
                 guard alpha[idx] < 8 else { continue }
                 var nr = 0
@@ -4084,6 +4115,7 @@ enum CardMatteService {
         var canvasSceneEdgePixels = 0
         var cornerOpaque = 0
         var strictSceneCornerPixels = 0
+        let scanStep = width * height > 2_000_000 ? 2 : 1
         let cornerBand = max(18, min(96, Int((CGFloat(min(width, height)) * 0.060).rounded())))
         func inCornerBand(_ x: Int, _ y: Int) -> Bool {
             let nearLeft = x - minX <= cornerBand
@@ -4092,8 +4124,8 @@ enum CardMatteService {
             let nearBottom = maxY - y <= cornerBand
             return (nearLeft || nearRight) && (nearTop || nearBottom)
         }
-        for y in minY ... maxY {
-            for x in minX ... maxX where inVisibleEdgeBand(x, y) {
+        for y in stride(from: minY, through: maxY, by: scanStep) {
+            for x in stride(from: minX, through: maxX, by: scanStep) where inVisibleEdgeBand(x, y) {
                 let idx = y * width + x
                 guard alpha[idx] > 192 else { continue }
                 edgeOpaque += 1
@@ -4135,7 +4167,7 @@ enum CardMatteService {
             }
         }
 
-        for y in minY ... maxY {
+        for y in stride(from: minY, through: maxY, by: scanStep) {
             var rightRun: [Int] = []
             var rightStrictRun: [Int] = []
             var rightCanvasRun: [Int] = []
@@ -4199,7 +4231,7 @@ enum CardMatteService {
             countCanvasRun(leftCanvasRun)
         }
 
-        for x in minX ... maxX {
+        for x in stride(from: minX, through: maxX, by: scanStep) {
             var bottomRun: [Int] = []
             var bottomStrictRun: [Int] = []
             var bottomCanvasRun: [Int] = []
@@ -4265,7 +4297,7 @@ enum CardMatteService {
 
         guard edgeOpaque > 0 else { return 0 }
         let runScore = Double(backgroundLikeRunPixels) / Double(edgeOpaque)
-        let perimeterPixels = max(1, 2 * ((maxX - minX + 1) + (maxY - minY + 1)))
+        let perimeterPixels = max(1, 2 * ((maxX - minX + 1) + (maxY - minY + 1)) / scanStep)
         let strictSceneScore = Double(strictSceneRunPixels) / Double(perimeterPixels)
         let edgeScore = Double(backgroundLikeEdgePixels) / Double(edgeOpaque)
         let scatteredEdgeScore = edgeScore >= 0.10 ? edgeScore * 0.30 : 0

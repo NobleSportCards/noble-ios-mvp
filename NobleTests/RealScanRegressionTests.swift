@@ -113,9 +113,12 @@ final class RealScanRegressionTests: XCTestCase {
                 (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
             }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .filteredForRealScanAudit()
 
         var summaries: [[String: Any]] = []
         for scan in scans {
+            let scanOutput = outputRoot.appendingPathComponent(scan.lastPathComponent, isDirectory: true)
+            try FileManager.default.createDirectory(at: scanOutput, withIntermediateDirectories: true)
             var scanSummary: [String: Any] = ["id": scan.lastPathComponent]
             for (key, names) in [
                 ("frontOriginal", ["diagnostic_front_original.jpg", "front.jpg"]),
@@ -129,14 +132,26 @@ final class RealScanRegressionTests: XCTestCase {
                       let cg = image.normalizedUp()?.cgImage else {
                     continue
                 }
-                var imageSummary: [String: Any] = [:]
+                var imageSummary: [String: Any] = ["stage": "loaded"]
+                scanSummary[key] = imageSummary
+                try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("probe_partial.json"))
+
+                imageSummary["stage"] = "segmentBest"
+                scanSummary[key] = imageSummary
+                try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("probe_partial.json"))
                 imageSummary["segmenter"] = Self.segmenterDictionary(MLCardSegmenter.shared.segmentBest(in: cg)) as Any
                 if key.contains("Rectified") || key.contains("Texture") {
+                    imageSummary["stage"] = "rectifiedSegmentationOutput"
+                    scanSummary[key] = imageSummary
+                    try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("probe_partial.json"))
                     imageSummary["rectifiedSegmentationOutput"] = Self.rectificationDictionary(
                         PerspectiveRectifier.rectifiedSegmentationOutput(from: image)
                     ) as Any
                 }
                 if key == "frontOriginal" || key == "backOriginal" {
+                    imageSummary["stage"] = "runtimeRectification"
+                    scanSummary[key] = imageSummary
+                    try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("probe_partial.json"))
                     let reduction = GlareReducer.compositeRectifiedWithReport(
                         frames: [image],
                         liveQuadHint: nil,
@@ -147,14 +162,16 @@ final class RealScanRegressionTests: XCTestCase {
                         reduction.rectification
                     ) as Any
                 }
+                imageSummary["stage"] = "complete"
                 scanSummary[key] = imageSummary
+                try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("probe_partial.json"))
             }
             summaries.append(scanSummary)
+            try Self.writeJSON(summaries, to: outputRoot.appendingPathComponent("summary_partial.json"))
         }
 
         let summaryURL = outputRoot.appendingPathComponent("summary.json")
-        let data = try JSONSerialization.data(withJSONObject: summaries, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: summaryURL)
+        try Self.writeJSON(summaries, to: summaryURL)
         print("Real scan segmenter probe summary: \(summaryURL.path)")
         XCTAssertFalse(summaries.isEmpty)
     }
@@ -179,6 +196,7 @@ final class RealScanRegressionTests: XCTestCase {
                 (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
             }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .filteredForRealScanAudit()
 
         var summaries: [[String: Any]] = []
         for scan in scans {
@@ -191,6 +209,8 @@ final class RealScanRegressionTests: XCTestCase {
                 ("back", ["diagnostic_back_original.jpg", "back.jpg"])
             ] {
                 guard let image = Self.loadImage(in: scan, names: names) else { continue }
+                scanSummary["stage"] = "\(side):probeCandidates"
+                try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("warp_probe_partial.json"))
                 let candidates = PerspectiveRectifier.rectifiedSegmentationProbeCandidates(from: image)
                 var candidateSummaries: [[String: Any]] = []
                 for (index, candidate) in candidates.enumerated() {
@@ -209,13 +229,15 @@ final class RealScanRegressionTests: XCTestCase {
                     ])
                 }
                 scanSummary[side] = candidateSummaries
+                scanSummary["stage"] = "\(side):complete"
+                try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("warp_probe_partial.json"))
             }
             summaries.append(scanSummary)
+            try Self.writeJSON(summaries, to: outputRoot.appendingPathComponent("summary_partial.json"))
         }
 
         let summaryURL = outputRoot.appendingPathComponent("summary.json")
-        let data = try JSONSerialization.data(withJSONObject: summaries, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: summaryURL)
+        try Self.writeJSON(summaries, to: summaryURL)
         print("Real scan warp probe summary: \(summaryURL.path)")
         XCTAssertFalse(summaries.isEmpty)
     }
@@ -249,6 +271,7 @@ final class RealScanRegressionTests: XCTestCase {
                 (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
             }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .filteredForRealScanAudit()
 
         var summaries: [[String: Any]] = []
         for scan in scans {
@@ -271,26 +294,31 @@ final class RealScanRegressionTests: XCTestCase {
                     .write(to: scanOutput.appendingPathComponent("\(side)_texture.jpg"))
 
                 var sideSummary: [String: Any] = [
+                    "stage": "texturePrepared",
                     "input": Self.imageSizeDictionary(rectified),
                     "textureWidth": Int(texture.size.width.rounded()),
                     "textureHeight": Int(texture.size.height.rounded())
                 ]
+                scanSummary[side] = sideSummary
+                try Self.writeJSON(sideSummary, to: scanOutput.appendingPathComponent("\(side)_summary_partial.json"))
 
+                sideSummary["stage"] = "rectifiedSegmentationOutput"
+                scanSummary[side] = sideSummary
+                try Self.writeJSON(sideSummary, to: scanOutput.appendingPathComponent("\(side)_summary_partial.json"))
                 guard let segmentationRectification = PerspectiveRectifier.rectifiedSegmentationOutput(from: texture) else {
                     sideSummary["rectifiedSegmentationOutput"] = nil
+                    sideSummary["stage"] = "noRectifiedSegmentationOutput"
                     scanSummary[side] = sideSummary
-                    let sideSummaryURL = scanOutput.appendingPathComponent("\(side)_summary.json")
-                    let sideData = try JSONSerialization.data(
-                        withJSONObject: sideSummary,
-                        options: [.prettyPrinted, .sortedKeys]
-                    )
-                    try sideData.write(to: sideSummaryURL)
+                    try Self.writeJSON(sideSummary, to: scanOutput.appendingPathComponent("\(side)_summary.json"))
                     continue
                 }
 
                 try segmentationRectification.image.jpegData(compressionQuality: 0.9)?
                     .write(to: scanOutput.appendingPathComponent("\(side)_segmented_rectified.jpg"))
                 sideSummary["rectifiedSegmentationOutput"] = Self.rectificationDictionary(segmentationRectification)
+                sideSummary["stage"] = "makeCutout"
+                scanSummary[side] = sideSummary
+                try Self.writeJSON(sideSummary, to: scanOutput.appendingPathComponent("\(side)_summary_partial.json"))
 
                 let source = segmentationRectification.boundaryFit?.candidate?.source ?? "unknownBoundary"
                 let cutout = CardMatteService.makeCutout(
@@ -312,29 +340,20 @@ final class RealScanRegressionTests: XCTestCase {
                 sideSummary["transparentRGBContamination"] = cutout.map {
                     Self.transparentRGBContaminationDictionary($0.image)
                 } as Any
+                sideSummary["stage"] = "complete"
 
                 scanSummary[side] = sideSummary
 
-                let sideSummaryURL = scanOutput.appendingPathComponent("\(side)_summary.json")
-                let sideData = try JSONSerialization.data(
-                    withJSONObject: sideSummary,
-                    options: [.prettyPrinted, .sortedKeys]
-                )
-                try sideData.write(to: sideSummaryURL)
+                try Self.writeJSON(sideSummary, to: scanOutput.appendingPathComponent("\(side)_summary.json"))
             }
 
             summaries.append(scanSummary)
             let partialURL = outputRoot.appendingPathComponent("summary_partial.json")
-            let partialData = try JSONSerialization.data(
-                withJSONObject: summaries,
-                options: [.prettyPrinted, .sortedKeys]
-            )
-            try partialData.write(to: partialURL)
+            try Self.writeJSON(summaries, to: partialURL)
         }
 
         let summaryURL = outputRoot.appendingPathComponent("summary.json")
-        let data = try JSONSerialization.data(withJSONObject: summaries, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: summaryURL)
+        try Self.writeJSON(summaries, to: summaryURL)
         print("Rectified real scan cutout audit summary: \(summaryURL.path)")
         XCTAssertFalse(summaries.isEmpty)
     }
@@ -349,6 +368,23 @@ final class RealScanRegressionTests: XCTestCase {
               !fileValue.isEmpty
         else { return nil }
         return fileValue
+    }
+
+    fileprivate static func realScanAuditFilter() -> Set<String> {
+        let raw = Self.optInPath(
+            environmentKey: "NOBLE_REAL_SCAN_FILTER",
+            filePath: "/tmp/noble_real_scan_filter.txt"
+        ) ?? ""
+        let ids = raw
+            .components(separatedBy: CharacterSet(charactersIn: ",\n"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        return Set(ids)
+    }
+
+    private static func writeJSON(_ object: Any, to url: URL) throws {
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: url)
     }
 
     private func runRealScanAudit(forceIncludeBackPipeline: Bool? = nil) throws {
@@ -390,9 +426,14 @@ final class RealScanRegressionTests: XCTestCase {
                 (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
             }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .filteredForRealScanAudit()
 
         var summaries: [[String: Any]] = []
         for scan in scans {
+            let scanOutput = outputRoot.appendingPathComponent(scan.lastPathComponent, isDirectory: true)
+            try FileManager.default.createDirectory(at: scanOutput, withIntermediateDirectories: true)
+            var scanSummary: [String: Any] = ["id": scan.lastPathComponent, "stage": "loadingFrames"]
+            try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("pipeline_partial.json"))
             guard let front = Self.loadImage(in: scan, names: ["diagnostic_front_original.jpg", "front.jpg"]) else {
                 continue
             }
@@ -404,9 +445,11 @@ final class RealScanRegressionTests: XCTestCase {
                 backQuadHint: nil,
                 holderType: .raw
             )
+            scanSummary["stage"] = "CardProcessingPipeline.process"
+            try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("pipeline_partial.json"))
             let asset = CardProcessingPipeline.process(capture)
-            let scanOutput = outputRoot.appendingPathComponent(scan.lastPathComponent, isDirectory: true)
-            try FileManager.default.createDirectory(at: scanOutput, withIntermediateDirectories: true)
+            scanSummary["stage"] = "writingArtifacts"
+            try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("pipeline_partial.json"))
             try asset.rectifiedFront.jpegData(compressionQuality: 0.9)?
                 .write(to: scanOutput.appendingPathComponent("front_rectified_current.jpg"))
             try asset.cutoutFront?.pngData()?
@@ -428,7 +471,9 @@ final class RealScanRegressionTests: XCTestCase {
             )
             let backRawCutouts = includeBackCutoutDiagnostics
                 ? try back.map {
-                    try Self.rawCutoutDiagnostics(
+                    scanSummary["stage"] = "rawBackCutoutDiagnostics"
+                    try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("pipeline_partial.json"))
+                    return try Self.rawCutoutDiagnostics(
                         image: $0,
                         output: scanOutput,
                         side: "back",
@@ -436,24 +481,24 @@ final class RealScanRegressionTests: XCTestCase {
                     )
                 }
                 : nil
-            summaries.append([
+            scanSummary = [
                 "id": scan.lastPathComponent,
+                "stage": "complete",
                 "frontInput": Self.inputDiagnostics(front),
                 "backInput": back.map(Self.inputDiagnostics) as Any,
                 "front": frontReport,
                 "back": backReport as Any,
                 "frontRawCutouts": frontRawCutouts,
                 "backRawCutouts": backRawCutouts as Any
-            ])
+            ]
+            try Self.writeJSON(scanSummary, to: scanOutput.appendingPathComponent("pipeline_summary.json"))
+            summaries.append(scanSummary)
+            try Self.writeJSON(summaries, to: outputRoot.appendingPathComponent("summary_partial.json"))
         }
 
         XCTAssertFalse(summaries.isEmpty, "No real scans were found under \(root.path).")
         let summaryURL = outputRoot.appendingPathComponent("summary.json")
-        let summaryData = try JSONSerialization.data(
-            withJSONObject: summaries,
-            options: [.prettyPrinted, .sortedKeys]
-        )
-        try summaryData.write(to: summaryURL)
+        try Self.writeJSON(summaries, to: summaryURL)
         print("Real scan audit summary: \(summaryURL.path)")
     }
 
@@ -778,5 +823,16 @@ final class RealScanRegressionTests: XCTestCase {
             "x": point.x,
             "y": point.y
         ]
+    }
+}
+
+private extension Array where Element == URL {
+    func filteredForRealScanAudit() -> [URL] {
+        let requested = RealScanRegressionTests.realScanAuditFilter()
+        guard !requested.isEmpty else { return self }
+        return self.filter { url in
+            let id = url.lastPathComponent
+            return requested.contains(id) || requested.contains { id.hasPrefix($0) }
+        }
     }
 }
