@@ -45,7 +45,7 @@ enum OpenCVCardPipeline {
         return OpenCVBridge.vividGrade(image, clipLimit: clipLimit, saturation: saturation)
     }
 
-    /// Aligns an already-rectified burst frame onto the selected reference using
+    /// Aligns an already-rectified extra frame onto the selected reference using
     /// OpenCV ECC homography. Returns nil when the homography fails to converge.
     static func alignForMerge(reference: UIImage, moving: UIImage) -> (image: UIImage, residual: Double)? {
         guard self.isAvailable,

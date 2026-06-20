@@ -15,7 +15,7 @@ struct GlareReductionResult {
 }
 
 /// Best-frame-first glare reduction. A clean single texture is preferred over a
-/// risky multi-frame composite; burst frames are merged only when homographic
+/// risky multi-frame composite; extra frames are merged only when homographic
 /// alignment and edge-difference gates say they are genuinely safe.
 enum GlareReducer {
     private static let ciContext = CIContext(options: [.cacheIntermediates: false])
@@ -23,7 +23,7 @@ enum GlareReducer {
     private static let maxGhostingScore = 0.035
     private static let glareAttemptThreshold = 0.035
 
-    /// Rectifies, aligns and composites a burst. Falls back gracefully:
+    /// Rectifies, aligns and optionally composites captured frames. Falls back gracefully:
     /// frames whose rectification fails are dropped; with a single usable
     /// frame the output equals plain rectification.
     static func compositeRectified(
@@ -231,8 +231,8 @@ enum GlareReducer {
         )
     }
 
-    /// Replaces only localized specular/highlight pixels with the darker aligned
-    /// burst sample. This keeps text, borders and card grain from being globally
+    /// Replaces only localized specular/highlight pixels with a darker aligned
+    /// sample. This keeps text, borders and card grain from being globally
     /// darkened or doubled by a full-frame darken blend.
     static func glareMaskedComposite(reference: UIImage, alignedFrames: [UIImage]) -> UIImage? {
         guard var ref = self.rgbaBytes(reference), !alignedFrames.isEmpty else { return nil }

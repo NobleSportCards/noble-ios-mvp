@@ -957,7 +957,7 @@ private struct ProcessingQualityFailure: Equatable {
             return "Photo may be soft"
         }
         if report.retakeReason == "ghosting" {
-            return "Burst alignment may have motion"
+            return "Capture alignment may have motion"
         }
         if report.usedCropFallback {
             return "Card edge needs visual review"
