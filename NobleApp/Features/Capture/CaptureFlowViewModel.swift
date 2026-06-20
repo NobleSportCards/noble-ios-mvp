@@ -214,7 +214,6 @@ final class CaptureFlowViewModel {
                 videoFieldOfView: controller.videoFieldOfView,
                 qualityReport: analysis?.report ?? .empty
             )
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
 
             switch self.side {
             case .front:
