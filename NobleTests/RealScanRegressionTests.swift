@@ -94,7 +94,10 @@ final class RealScanRegressionTests: XCTestCase {
     }
 
     func testRealScanSegmenterProbeAgainstDeviceExports() throws {
-        let rootPath = ProcessInfo.processInfo.environment["NOBLE_REAL_SCAN_SEGMENTER_PROBE_ROOT"]
+        let rootPath = Self.optInPath(
+            environmentKey: "NOBLE_REAL_SCAN_SEGMENTER_PROBE_ROOT",
+            filePath: "/tmp/noble_real_scan_segmenter_probe_root.txt"
+        )
         guard let rootPath, !rootPath.isEmpty else {
             throw XCTSkip("Set NOBLE_REAL_SCAN_SEGMENTER_PROBE_ROOT to probe real scan segmenter coverage.")
         }
@@ -157,7 +160,10 @@ final class RealScanRegressionTests: XCTestCase {
     }
 
     func testRealScanRectifiedSegmentationWarpProbeAgainstDeviceExports() throws {
-        let rootPath = ProcessInfo.processInfo.environment["NOBLE_REAL_SCAN_WARP_PROBE_ROOT"]
+        let rootPath = Self.optInPath(
+            environmentKey: "NOBLE_REAL_SCAN_WARP_PROBE_ROOT",
+            filePath: "/tmp/noble_real_scan_warp_probe_root.txt"
+        )
         guard let rootPath, !rootPath.isEmpty else {
             throw XCTSkip("Set NOBLE_REAL_SCAN_WARP_PROBE_ROOT to probe real scan segmentation warp candidates.")
         }
@@ -212,6 +218,18 @@ final class RealScanRegressionTests: XCTestCase {
         try data.write(to: summaryURL)
         print("Real scan warp probe summary: \(summaryURL.path)")
         XCTAssertFalse(summaries.isEmpty)
+    }
+
+    private static func optInPath(environmentKey: String, filePath: String) -> String? {
+        if let value = ProcessInfo.processInfo.environment[environmentKey],
+           !value.isEmpty {
+            return value
+        }
+        guard let fileValue = try? String(contentsOfFile: filePath, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !fileValue.isEmpty
+        else { return nil }
+        return fileValue
     }
 
     private func runRealScanAudit(forceIncludeBackPipeline: Bool? = nil) throws {

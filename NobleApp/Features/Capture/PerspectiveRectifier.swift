@@ -384,6 +384,14 @@ enum PerspectiveRectifier {
         var refinedQuad: CardQuad?
         var refinedRadius = self.canonicalCornerRadiusFraction
 
+        if let segmented = self.detectorBoxRectifiedSegmentation(
+            cg: cg,
+            detection: detection,
+            intrinsics: intrinsics
+        ) {
+            return segmented
+        }
+
         if let detectorSeed = self.detectorEdgeRefinedBoundary(
             cg: cg,
             detection: detection,
@@ -524,6 +532,33 @@ enum PerspectiveRectifier {
                 source: "mlBoxSeedRefinedOuterCard"
             )
         )
+    }
+
+    private static func detectorBoxRectifiedSegmentation(
+        cg: CGImage,
+        detection: MLCardDetector.Detection,
+        intrinsics: CameraIntrinsics
+    ) -> RectificationOutput? {
+        let box = detection.boundingBox
+        guard box.width > 0, box.height > 0 else { return nil }
+
+        let boxQuad = CardQuad(
+            topLeft: CGPoint(x: box.minX, y: box.minY),
+            topRight: CGPoint(x: box.maxX, y: box.minY),
+            bottomRight: CGPoint(x: box.maxX, y: box.maxY),
+            bottomLeft: CGPoint(x: box.minX, y: box.maxY)
+        )
+        guard let warped = applyCorrection(
+            cgImage: cg,
+            quad: boxQuad,
+            margin: self.conservativeGutterMargin,
+            intrinsics: intrinsics,
+            forceTargetAspect: self.canonicalCardAspect
+        ) else { return nil }
+
+        // The detector rectangle remains only a normalization/ROI seed. The
+        // returned geometry must come from the trained segmenter on that warp.
+        return self.rectifiedSegmentationOutput(from: warped)
     }
 
     private static func detectPreciseCornersWithRetries(_ cg: CGImage, attempts: Int) -> RefinedBoundary? {
@@ -812,47 +847,28 @@ enum PerspectiveRectifier {
                 bottomRight: CGPoint(x: box.maxX, y: box.maxY),
                 bottomLeft: CGPoint(x: box.minX, y: box.maxY)
             )
-            for margin in [CGFloat(0), self.segmentationGutterMargin, self.conservativeGutterMargin] {
-                appendCandidate(
-                    label: String(format: "detectorBox_m%.3f", Double(margin)),
-                    quad: boxQuad,
-                    margin: margin,
-                    forceCanonical: true
-                )
-            }
+            appendCandidate(
+                label: "detectorBox_mConservative",
+                quad: boxQuad,
+                margin: self.conservativeGutterMargin,
+                forceCanonical: true
+            )
 
-            for padding in [CGFloat(0.08), CGFloat(0.16), CGFloat(0.28), CGFloat(0.40)] {
-                let roi = detection.refinementROI(padding: padding)
-                let roiQuad = CardQuad(
-                    topLeft: CGPoint(x: roi.minX, y: roi.minY),
-                    topRight: CGPoint(x: roi.maxX, y: roi.minY),
-                    bottomRight: CGPoint(x: roi.maxX, y: roi.maxY),
-                    bottomLeft: CGPoint(x: roi.minX, y: roi.maxY)
-                )
-                appendCandidate(
-                    label: String(format: "detectorROI_p%.2f_m0", Double(padding)),
-                    quad: roiQuad,
-                    margin: 0,
-                    forceCanonical: true
-                )
-            }
-
-            for (index, seed) in self.detectorAspectSeeds(detection: detection, imageSize: imageSize).enumerated() {
-                appendCandidate(
-                    label: "aspectSeed\(index)_mConservative",
-                    quad: seed,
-                    margin: self.conservativeGutterMargin,
-                    forceCanonical: true
-                )
-            }
+            let roi = detection.refinementROI(padding: 0.28)
+            let roiQuad = CardQuad(
+                topLeft: CGPoint(x: roi.minX, y: roi.minY),
+                topRight: CGPoint(x: roi.maxX, y: roi.minY),
+                bottomRight: CGPoint(x: roi.maxX, y: roi.maxY),
+                bottomLeft: CGPoint(x: roi.minX, y: roi.maxY)
+            )
+            appendCandidate(
+                label: "detectorROI_p0.28_m0",
+                quad: roiQuad,
+                margin: 0,
+                forceCanonical: true
+            )
 
             if let edge = self.detectorEdgeRefinedBoundary(cg: cg, detection: detection, imageSize: imageSize) {
-                appendCandidate(
-                    label: "detectorEdge_mSegmentation",
-                    quad: edge.quad,
-                    margin: self.segmentationGutterMargin,
-                    forceCanonical: true
-                )
                 appendCandidate(
                     label: "detectorEdge_mConservative",
                     quad: edge.quad,
