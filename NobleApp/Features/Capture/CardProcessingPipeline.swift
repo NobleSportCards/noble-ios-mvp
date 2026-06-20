@@ -16,6 +16,7 @@ struct CardProcessingProgressUpdate: Equatable {
 enum CardProcessingPipeline {
     typealias ProgressHandler = (CardProcessingProgressUpdate) async -> Void
     private static let maxCleanRecoveredDetectorRGBContamination = 0.006
+    private static let minimumCleanCutoutAlphaFillRatio = 0.985
 
     static func process(_ capture: CaptureResult) -> ProcessedCardAsset {
         self.processLocal(capture)
@@ -434,6 +435,7 @@ enum CardProcessingPipeline {
             && metrics.rgbContaminationScore <= ProcessingQualityReport.retakeRGBContaminationScore
             && metrics.transparentBorderErrorPx <= ProcessingQualityReport.retakeTransparentBorderErrorPx
             && metrics.opaqueBackgroundPixelCount <= ProcessingQualityReport.retakeOpaqueBackgroundPixelCount
+            && metrics.alphaFillRatio >= self.minimumCleanCutoutAlphaFillRatio
             && oversizeScore <= ProcessingQualityReport.retakeBackgroundSliverScore
         return CutoutKeepDiagnostics(
             cutoutSize: cutoutSize,
@@ -639,6 +641,7 @@ enum CardProcessingPipeline {
               metrics.rgbContaminationScore <= self.maxCleanRecoveredDetectorRGBContamination,
               metrics.transparentBorderErrorPx <= 0.5,
               metrics.opaqueBackgroundPixelCount == 0,
+              metrics.alphaFillRatio >= self.minimumCleanCutoutAlphaFillRatio,
               metrics.edgeCompletenessScore >= 0.995
         else { return false }
 

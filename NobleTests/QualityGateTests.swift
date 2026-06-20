@@ -339,6 +339,41 @@ final class QualityGateTests: XCTestCase {
         )
     }
 
+    func testFragmentedAlphaCutoutIsNotKeptFor3DPreview() {
+        let fragmentedMetrics = CardMatteService.CutoutMetrics(
+            alphaBounds: CGRect(x: 33, y: 64, width: 1433, height: 2001),
+            alphaBBoxAspect: 0.71614,
+            opaqueBackgroundPixelCount: 0,
+            backgroundSliverScore: 0.001,
+            rgbContaminationScore: 0.003,
+            edgeCompletenessScore: 1,
+            transparentBorderErrorPx: 0,
+            alphaFillRatio: 0.934
+        )
+        let fragmentedCutout = CardMatteService.Cutout(
+            image: UIImage.makeSolidForQualityGateTests(size: CGSize(width: 1437, height: 2005)),
+            cornerRadiusFraction: 0.04,
+            metrics: fragmentedMetrics
+        )
+
+        XCTAssertFalse(
+            CardProcessingPipeline.shouldKeepCutout(
+                fragmentedCutout,
+                boundarySource: "mlDetectorEdgeRefinedOuterCard",
+                rectifiedSize: CGSize(width: 1503, height: 2100)
+            ),
+            "A fragmented matte with large transparent gaps/fringe islands is not safe for the 3D preview."
+        )
+        XCTAssertFalse(
+            CardProcessingPipeline.shouldKeepCutout(
+                fragmentedCutout,
+                boundarySource: "mlSegOuterCard",
+                rectifiedSize: CGSize(width: 1503, height: 2100)
+            ),
+            "Even authoritative segmentation must not feed a visibly fragmented alpha matte into 3D."
+        )
+    }
+
     func testDetectorEdgeRecoveredCutoutRejectsVisibleRGBContamination() {
         let contaminatedMetrics = CardMatteService.CutoutMetrics(
             alphaBounds: CGRect(x: 68, y: 95, width: 1367, height: 1910),

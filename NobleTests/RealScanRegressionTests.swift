@@ -234,7 +234,10 @@ final class RealScanRegressionTests: XCTestCase {
 
     private func runRealScanAudit(forceIncludeBackPipeline: Bool? = nil) throws {
         let defaultRoot = "/tmp/noble_goal_scan_audit"
-        let rootPath = ProcessInfo.processInfo.environment["NOBLE_REAL_SCAN_AUDIT_ROOT"]
+        let rootPath = Self.optInPath(
+            environmentKey: "NOBLE_REAL_SCAN_AUDIT_ROOT",
+            filePath: "/tmp/noble_real_scan_audit_root.txt"
+        )
             ?? (FileManager.default.fileExists(atPath: defaultRoot) ? defaultRoot : nil)
         guard let rootPath, !rootPath.isEmpty else {
             throw XCTSkip("Set NOBLE_REAL_SCAN_AUDIT_ROOT to run the real scan audit.")
@@ -245,7 +248,10 @@ final class RealScanRegressionTests: XCTestCase {
             ? "/tmp/noble_real_scan_regression_back"
             : "/tmp/noble_real_scan_regression"
         let outputRoot = URL(
-            fileURLWithPath: ProcessInfo.processInfo.environment["NOBLE_REAL_SCAN_AUDIT_OUTPUT"]
+            fileURLWithPath: Self.optInPath(
+                environmentKey: "NOBLE_REAL_SCAN_AUDIT_OUTPUT",
+                filePath: "/tmp/noble_real_scan_audit_output.txt"
+            )
                 ?? defaultOutput,
             isDirectory: true
         )
@@ -471,7 +477,8 @@ final class RealScanRegressionTests: XCTestCase {
             "backgroundSliverScore": metrics.backgroundSliverScore,
             "rgbContaminationScore": metrics.rgbContaminationScore,
             "edgeCompletenessScore": metrics.edgeCompletenessScore,
-            "transparentBorderErrorPx": metrics.transparentBorderErrorPx
+            "transparentBorderErrorPx": metrics.transparentBorderErrorPx,
+            "alphaFillRatio": metrics.alphaFillRatio
         ]
     }
 

@@ -185,6 +185,7 @@ final class MLCardSegmenter {
     /// probability cutoff can shave the visible printed border before
     /// rectification.
     private static let outerBoundaryMaskThreshold: Float = 0.38
+    private static let minimumAuthorityMargin: CGFloat = 0.003
 
     init(bundle: Bundle = .main) {
         self.model = Self.loadModel(bundle: bundle)
@@ -345,10 +346,15 @@ final class MLCardSegmenter {
 
         let box = segmentation.boundary.boundingBox
         let fill = box.width * box.height
+        let minInset = min(box.minX, box.minY, 1 - box.maxX, 1 - box.maxY)
         // Post-capture stills are guided to keep the card meaningfully present.
         // Smaller masks are almost always inner artwork/text boxes or a partial
         // object, and must never become crop authority.
         guard fill >= 0.06, fill <= 0.985 else { return 0 }
+        // A mask touching or overflowing the image frame is not a verified
+        // visible outer card contour. It may seed rescue later, but it cannot be
+        // final crop authority because there is no outside/background evidence.
+        guard minInset >= self.minimumAuthorityMargin else { return 0 }
 
         let pixelAspect = (box.width * imageSize.width) / max(1, box.height * imageSize.height)
         let foldedAspect = min(pixelAspect, 1 / max(pixelAspect, 1e-6))

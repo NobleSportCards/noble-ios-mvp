@@ -324,6 +324,31 @@ final class MLCardDetectorTests: XCTestCase {
         )
     }
 
+    func testBestSegmentationRejectsFrameTouchingMaskAsCropAuthority() {
+        let frameTouching = MLCardSegmenter.Segmentation(
+            boundary: CardQuad(
+                topLeft: CGPoint(x: 0.00, y: 0.023),
+                topRight: CGPoint(x: 0.943, y: 0.102),
+                bottomRight: CGPoint(x: 1.003, y: 0.935),
+                bottomLeft: CGPoint(x: 0.00, y: 0.965)
+            ),
+            polygon: self.rectanglePolygon(x1: 0.00, y1: 0.023, x2: 1.003, y2: 0.965),
+            confidence: 0.90,
+            label: "card_visible_outer_boundary",
+            source: "mlSegOuterCard"
+        )
+
+        let selected = MLCardSegmenter.bestSegmentationForTesting(
+            [frameTouching],
+            imageSize: CGSize(width: 1503, height: 2100)
+        )
+
+        XCTAssertNil(
+            selected,
+            "A high-confidence mask that touches or overflows the still frame is not safe outer-card crop authority."
+        )
+    }
+
     func testBestSegmentationRejectsFourPointBboxAsCropAuthority() {
         let rotatedBoxOnly = MLCardSegmenter.Segmentation(
             boundary: CardQuad(

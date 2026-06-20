@@ -35,6 +35,27 @@ enum CardMatteService {
         let rgbContaminationScore: Double
         let edgeCompletenessScore: Double
         let transparentBorderErrorPx: CGFloat
+        let alphaFillRatio: Double
+
+        init(
+            alphaBounds: CGRect,
+            alphaBBoxAspect: CGFloat,
+            opaqueBackgroundPixelCount: Int,
+            backgroundSliverScore: Double,
+            rgbContaminationScore: Double,
+            edgeCompletenessScore: Double,
+            transparentBorderErrorPx: CGFloat,
+            alphaFillRatio: Double = 1
+        ) {
+            self.alphaBounds = alphaBounds
+            self.alphaBBoxAspect = alphaBBoxAspect
+            self.opaqueBackgroundPixelCount = opaqueBackgroundPixelCount
+            self.backgroundSliverScore = backgroundSliverScore
+            self.rgbContaminationScore = rgbContaminationScore
+            self.edgeCompletenessScore = edgeCompletenessScore
+            self.transparentBorderErrorPx = transparentBorderErrorPx
+            self.alphaFillRatio = alphaFillRatio
+        }
 
         static let empty = CutoutMetrics(
             alphaBounds: .zero,
@@ -43,7 +64,8 @@ enum CardMatteService {
             backgroundSliverScore: 0,
             rgbContaminationScore: 0,
             edgeCompletenessScore: 0,
-            transparentBorderErrorPx: 0
+            transparentBorderErrorPx: 0,
+            alphaFillRatio: 0
         )
     }
 
@@ -471,11 +493,34 @@ enum CardMatteService {
         }
         let crop = self.cropRect(forAlpha: alpha, width: width, height: height, padding: self.cutoutPaddingPx)
             ?? self.boundingRect(points: protectedPts).insetBy(dx: -self.cutoutPaddingPx, dy: -self.cutoutPaddingPx)
-        guard let result = self.composite(
+        guard var result = self.composite(
             rgb: cg, alpha: alpha, width: width, height: height, crop: crop
         ) else { return nil }
 
-        let cleanButPossiblyInward = self.boundaryRecoveryBackgroundPenalty(result.metrics) <= self.maxAutoBackgroundSliverScore
+        let physicalBox = self.boundingRect(points: safePts)
+        var usedPhysicalQuadClamp = false
+        if usedSafetyOutset,
+           let clamped = self.compositeRoundedQuadCandidate(
+               cg: cg,
+               width: width,
+               height: height,
+               points: safePts,
+               radiusFraction: radiusFraction,
+               padding: self.cutoutPaddingPx,
+               preserveInteriorFill: true
+           ),
+           self.shouldPreferPhysicalQuadClamp(
+               clamped.metrics,
+               over: result.metrics,
+               physicalBox: physicalBox
+           )
+        {
+            result = clamped
+            usedPhysicalQuadClamp = true
+        }
+
+        let cleanButPossiblyInward = !usedPhysicalQuadClamp
+            && self.boundaryRecoveryBackgroundPenalty(result.metrics) <= self.maxAutoBackgroundSliverScore
         if cleanButPossiblyInward,
             let localRect = self.localOuterCardRectByEdgeScan(
             cg: cg,
@@ -493,11 +538,7 @@ enum CardMatteService {
             ),
             self.shouldPreferDirectEdgeScanRecovery(localResult.metrics, over: result.metrics)
         {
-            return Cutout(
-                image: UIImage(cgImage: localResult.image, scale: 1, orientation: .up),
-                cornerRadiusFraction: radiusFraction,
-                metrics: localResult.metrics
-            )
+            result = localResult
         }
 
         let resultPenalty = self.cutoutBackgroundPenalty(result.metrics)
@@ -530,6 +571,40 @@ enum CardMatteService {
                     metrics: insetResult.metrics
                 )
             }
+
+            if !usedPhysicalQuadClamp {
+                for recoveryFraction in self.geometricBoundaryRecoveryOutsetFractions {
+                    let recoveryPts = self.outset(
+                        safePts,
+                        width: width,
+                        height: height,
+                        fraction: recoveryFraction
+                    )
+                    guard self.pointsDiffer(recoveryPts, protectedPts),
+                          let recoveryResult = self.compositeRoundedQuadCandidate(
+                              cg: cg,
+                              width: width,
+                              height: height,
+                              points: recoveryPts,
+                              radiusFraction: radiusFraction,
+                              padding: self.cutoutPaddingPx
+                          )
+                    else { continue }
+                    let shouldRecover = self.shouldPreferOuterBoundaryRecovery(
+                        recoveryResult.metrics,
+                        over: result.metrics,
+                        baselinePenalty: resultPenalty
+                    )
+                    guard shouldRecover else { continue }
+
+                    return Cutout(
+                        image: UIImage(cgImage: recoveryResult.image, scale: 1, orientation: .up),
+                        cornerRadiusFraction: radiusFraction,
+                        metrics: recoveryResult.metrics
+                    )
+                }
+            }
+
             return Cutout(
                 image: UIImage(cgImage: result.image, scale: 1, orientation: .up),
                 cornerRadiusFraction: radiusFraction,
@@ -861,7 +936,9 @@ enum CardMatteService {
         height: Int,
         points: [CGPoint],
         radiusFraction: CGFloat,
-        padding: CGFloat
+        padding: CGFloat,
+        trimExteriorBackground: Bool = true,
+        preserveInteriorFill: Bool = false
     ) -> (image: CGImage, metrics: CutoutMetrics)? {
         let side = self.shortSide(points: points)
         guard side >= 16 else { return nil }
@@ -871,7 +948,18 @@ enum CardMatteService {
             corners: points,
             radiusPx: radiusFraction * side
         )
-        alpha = self.trimConnectedBackgroundFringe(cg: cg, alpha: alpha, width: width, height: height)
+        let solidAlpha = alpha
+        if trimExteriorBackground {
+            alpha = self.trimConnectedBackgroundFringe(cg: cg, alpha: alpha, width: width, height: height)
+        }
+        if preserveInteriorFill {
+            alpha = self.restoreInteriorAlphaGaps(
+                original: solidAlpha,
+                trimmed: alpha,
+                width: width,
+                height: height
+            )
+        }
         let crop = self.cropRect(forAlpha: alpha, width: width, height: height, padding: padding)
             ?? self.boundingRect(points: points).insetBy(dx: -padding, dy: -padding)
         return self.composite(rgb: cg, alpha: alpha, width: width, height: height, crop: crop)
@@ -914,6 +1002,38 @@ enum CardMatteService {
         return self.composite(rgb: cg, alpha: alpha, width: width, height: height, crop: crop)
     }
 
+    private static func restoreInteriorAlphaGaps(
+        original: [UInt8],
+        trimmed: [UInt8],
+        width: Int,
+        height: Int
+    ) -> [UInt8] {
+        guard original.count == trimmed.count,
+              let box = self.alphaBoundingBox(original, width: width, height: height, threshold: 8)
+        else { return trimmed }
+
+        let minX = max(0, Int(box.minX))
+        let minY = max(0, Int(box.minY))
+        let maxX = min(width - 1, Int(box.maxX) - 1)
+        let maxY = min(height - 1, Int(box.maxY) - 1)
+        guard minX <= maxX, minY <= maxY else { return trimmed }
+
+        let shortSide = min(maxX - minX + 1, maxY - minY + 1)
+        let edgeBand = max(28, min(96, Int((Double(shortSide) * 0.045).rounded())))
+        var output = trimmed
+        for y in minY ... maxY {
+            let yEdge = min(y - minY, maxY - y)
+            for x in minX ... maxX {
+                let idx = y * width + x
+                guard original[idx] > 8, output[idx] <= 8 else { continue }
+                let xEdge = min(x - minX, maxX - x)
+                guard min(xEdge, yEdge) > edgeBand else { continue }
+                output[idx] = original[idx]
+            }
+        }
+        return output
+    }
+
     private static func cutoutBackgroundPenalty(_ metrics: CutoutMetrics) -> Double {
         max(
             metrics.backgroundSliverScore,
@@ -947,12 +1067,24 @@ enum CardMatteService {
         let candidateAspectError = abs(candidate.alphaBBoxAspect - PerspectiveRectifier.canonicalCardAspect)
         let baselineAspectError = abs(baseline.alphaBBoxAspect - PerspectiveRectifier.canonicalCardAspect)
         let requiredImprovement = baselinePenalty > 0.03 ? 0.003 : 0.0008
-        let minPreservedExtent = baselinePenalty > 0.015 ? 0.86 : 0.94
+        let baselineHasOpaqueFringe = baseline.backgroundSliverScore > self.maxAutoBackgroundSliverScore
+            || baseline.opaqueBackgroundPixelCount > 0
+        let minPreservedExtent = baselineHasOpaqueFringe
+            ? (baselinePenalty > 0.015 ? 0.86 : 0.94)
+            : 0.985
+        let preservesPhysicalSides = baselineHasOpaqueFringe
+            || (
+                candidate.alphaBounds.minX <= baseline.alphaBounds.minX + 4
+                    && candidate.alphaBounds.minY <= baseline.alphaBounds.minY + 4
+                    && candidate.alphaBounds.maxX >= baseline.alphaBounds.maxX - 4
+                    && candidate.alphaBounds.maxY >= baseline.alphaBounds.maxY - 4
+            )
         return self.canonicalAlphaAspectRange.contains(candidate.alphaBBoxAspect)
             && candidateAspectError <= max(0.006, baselineAspectError + 0.001)
             && candidate.edgeCompletenessScore >= 0.98
             && candidate.alphaBounds.width >= baseline.alphaBounds.width * minPreservedExtent
             && candidate.alphaBounds.height >= baseline.alphaBounds.height * minPreservedExtent
+            && preservesPhysicalSides
             && candidatePenalty + requiredImprovement < baselinePenalty
     }
 
@@ -1039,6 +1171,7 @@ enum CardMatteService {
             && candidate.alphaBounds.height >= physicalBox.height * 0.985
         let boundedShrink = candidate.alphaBounds.width >= baseline.alphaBounds.width * 0.955
             && candidate.alphaBounds.height >= baseline.alphaBounds.height * 0.955
+        let preservesAlphaFill = candidate.alphaFillRatio >= max(0.985, baseline.alphaFillRatio - 0.006)
 
         return baselineOversize >= 8
             && candidateOversize + 4 < baselineOversize
@@ -1050,6 +1183,7 @@ enum CardMatteService {
             && candidate.transparentBorderErrorPx <= 12
             && preservesPhysicalExtent
             && boundedShrink
+            && preservesAlphaFill
     }
 
     private static func shortSide(points: [CGPoint]) -> CGFloat {
@@ -2745,7 +2879,7 @@ enum CardMatteService {
         }
 
         func trimScatteredExteriorSceneBackground(_ input: [UInt8], removalBudget: Int) -> (alpha: [UInt8], removed: Int)? {
-            guard removalBudget > 0, !strictSceneSamples.isEmpty, !warmDominantBackground else { return nil }
+            guard removalBudget > 0, !strictSceneSamples.isEmpty else { return nil }
             let scatteredBand = max(perimeterBand, min(96, Int((CGFloat(min(width, height)) * 0.060).rounded())))
             var output = input
             var removed = 0
@@ -2763,6 +2897,36 @@ enum CardMatteService {
                 return count
             }
 
+            func looksLikeDarkNeutralInkEmbeddedInCard(_ idx: Int, _ x: Int, _ y: Int) -> Bool {
+                let o = idx * 4
+                let r = Double(rgba[o])
+                let g = Double(rgba[o + 1])
+                let b = Double(rgba[o + 2])
+                let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                let chroma = max(r, g, b) - min(r, g, b)
+                guard luma <= 82, chroma <= 48 else { return false }
+
+                var cardSupport = 0
+                let radius = max(8, min(18, Int((CGFloat(min(width, height)) * 0.014).rounded())))
+                for yy in max(minY, y - radius) ... min(maxY, y + radius) {
+                    for xx in max(minX, x - radius) ... min(maxX, x + radius) {
+                        let n = yy * width + xx
+                        guard input[n] > 192, !strictlyMatchesExteriorSceneBackground(n) else { continue }
+                        let no = n * 4
+                        let nr = Double(rgba[no])
+                        let ng = Double(rgba[no + 1])
+                        let nb = Double(rgba[no + 2])
+                        let nluma = 0.2126 * nr + 0.7152 * ng + 0.0722 * nb
+                        let nchroma = max(nr, ng, nb) - min(nr, ng, nb)
+                        if nluma >= 115 || nchroma >= 70 {
+                            cardSupport += 1
+                            if cardSupport >= 8 { return true }
+                        }
+                    }
+                }
+                return false
+            }
+
             for y in minY ... maxY {
                 for x in minX ... maxX where edgeDepth(x, y) <= scatteredBand {
                     let idx = y * width + x
@@ -2770,8 +2934,9 @@ enum CardMatteService {
                           strictlyMatchesExteriorSceneBackground(idx)
                     else { continue }
                     let nearOpenAlpha = edgeDepth(x, y) <= 2 || touchesTransparent(input, x, y)
-                    let clusteredScene = strictNeighborCount(x, y) >= 3
-                    guard nearOpenAlpha || clusteredScene else { continue }
+                    let protectedInk = looksLikeDarkNeutralInkEmbeddedInCard(idx, x, y)
+                    let clusteredExterior = strictNeighborCount(x, y) >= 3 && !protectedInk
+                    guard nearOpenAlpha || clusteredExterior else { continue }
                     output[idx] = 0
                     removed += 1
                     if removed > removalBudget { return nil }
@@ -3728,6 +3893,22 @@ enum CardMatteService {
             height: height,
             alphaBox: alphaBounds
         )
+        let alphaMinX = max(0, Int(alphaBounds.minX))
+        let alphaMinY = max(0, Int(alphaBounds.minY))
+        let alphaMaxX = min(width - 1, Int(alphaBounds.maxX) - 1)
+        let alphaMaxY = min(height - 1, Int(alphaBounds.maxY) - 1)
+        var alphaPixels = 0
+        var alphaBoxPixels = 0
+        if alphaMinX <= alphaMaxX, alphaMinY <= alphaMaxY {
+            for y in alphaMinY ... alphaMaxY {
+                for x in alphaMinX ... alphaMaxX {
+                    alphaBoxPixels += 1
+                    if alpha[y * width + x] > 8 {
+                        alphaPixels += 1
+                    }
+                }
+            }
+        }
         return CutoutMetrics(
             alphaBounds: alphaBounds,
             alphaBBoxAspect: alphaBounds.height > 0 ? alphaBounds.width / alphaBounds.height : 0,
@@ -3735,7 +3916,8 @@ enum CardMatteService {
             backgroundSliverScore: backgroundSliverScore,
             rgbContaminationScore: fringeTransparent > 0 ? Double(contaminated) / Double(fringeTransparent) : 0,
             edgeCompletenessScore: edgeCompleteness,
-            transparentBorderErrorPx: transparentBorderError
+            transparentBorderErrorPx: transparentBorderError,
+            alphaFillRatio: alphaBoxPixels > 0 ? Double(alphaPixels) / Double(alphaBoxPixels) : 0
         )
     }
 

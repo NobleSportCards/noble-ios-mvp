@@ -85,6 +85,38 @@ final class CardMatteServiceTests: XCTestCase {
         }
     }
 
+    private func cardWithRightEdgeBlackPrintOnDarkTable(_ w: Int, _ h: Int, cardRect: CGRect) -> UIImage {
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format).image { ctx in
+            UIColor(red: 0.12, green: 0.13, blue: 0.12, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            for y in stride(from: 0, to: h, by: 21) {
+                let tone = CGFloat((y / 21) % 4) * 0.012
+                UIColor(red: 0.10 + tone, green: 0.11 + tone, blue: 0.10 + tone, alpha: 1).setFill()
+                ctx.fill(CGRect(x: 0, y: y, width: w, height: 8))
+            }
+
+            UIColor(red: 0.92, green: 0.90, blue: 0.82, alpha: 1).setFill()
+            ctx.fill(cardRect)
+            UIColor(red: 0.92, green: 0.84, blue: 0.22, alpha: 1).setFill()
+            ctx.fill(cardRect.insetBy(dx: 34, dy: 58))
+            UIColor(red: 0.96, green: 0.96, blue: 0.92, alpha: 1).setFill()
+            ctx.fill(CGRect(x: cardRect.minX + 54, y: cardRect.minY + 74, width: cardRect.width - 108, height: 220))
+
+            UIColor(red: 0.02, green: 0.02, blue: 0.02, alpha: 1).setFill()
+            for row in 0 ..< 5 {
+                ctx.fill(CGRect(
+                    x: cardRect.maxX - 132,
+                    y: cardRect.maxY - 246 + CGFloat(row * 34),
+                    width: 104,
+                    height: 13
+                ))
+            }
+            ctx.fill(CGRect(x: cardRect.maxX - 82, y: cardRect.maxY - 92, width: 58, height: 30))
+        }
+    }
+
     private func cardWithRightTableSliver(_ w: Int, _ h: Int, cardRect: CGRect) -> UIImage {
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
@@ -485,6 +517,48 @@ final class CardMatteServiceTests: XCTestCase {
         )
         XCTAssertLessThanOrEqual(cutout.metrics.backgroundSliverScore, 0.0025)
         XCTAssertEqual(cutout.metrics.alphaBBoxAspect, PerspectiveRectifier.canonicalCardAspect, accuracy: 0.006)
+    }
+
+    func testDarkPrintedTextNearEdgeIsNotTrimmedAsDarkTable() throws {
+        let w = 720, h = 1008
+        let cardRect = CGRect(x: 82, y: 110, width: 558, height: 782)
+        let detectedTooWide = CardQuad(
+            topLeft: CGPoint(x: (cardRect.minX - 10) / CGFloat(w), y: cardRect.minY / CGFloat(h)),
+            topRight: CGPoint(x: (cardRect.maxX + 34) / CGFloat(w), y: cardRect.minY / CGFloat(h)),
+            bottomRight: CGPoint(x: (cardRect.maxX + 34) / CGFloat(w), y: cardRect.maxY / CGFloat(h)),
+            bottomLeft: CGPoint(x: (cardRect.minX - 10) / CGFloat(w), y: cardRect.maxY / CGFloat(h))
+        )
+
+        let cutout = try XCTUnwrap(CardMatteService.makeCutout(
+            from: cardWithRightEdgeBlackPrintOnDarkTable(w, h, cardRect: cardRect),
+            cornerRadiusFraction: 0.04,
+            preciseCorners: detectedTooWide,
+            boundaryRefinement: .interactive
+        ))
+
+        let (rgba, cw, ch) = self.alphaGrid(cutout.image)
+        let xRange = Int(Double(cw) * 0.70) ..< Int(Double(cw) * 0.96)
+        let yRange = Int(Double(ch) * 0.66) ..< Int(Double(ch) * 0.92)
+        var darkInk = 0
+        var transparentInk = 0
+        for y in yRange {
+            for x in xRange {
+                let i = (y * cw + x) * 4
+                let isDarkInk = rgba[i] < 44 && rgba[i + 1] < 44 && rgba[i + 2] < 44
+                guard isDarkInk else { continue }
+                darkInk += 1
+                if rgba[i + 3] < 192 {
+                    transparentInk += 1
+                }
+            }
+        }
+
+        XCTAssertGreaterThan(darkInk, 120, "fixture must include right-edge dark print.")
+        XCTAssertLessThan(
+            Double(transparentInk) / Double(max(1, darkInk)),
+            0.01,
+            "Dark printed text near the edge is card texture, not removable table background."
+        )
     }
 
     func testOpaqueTableSliverOnEdgeIsRemovedBeforeViewer() throws {
