@@ -3750,70 +3750,80 @@ enum CardMatteService {
     }
 
     private static func defringeRGB(_ rgba: inout [UInt8], alpha: [UInt8], width: Int, height: Int) {
-        guard width > 1, height > 1, rgba.count == width * height * 4 else { return }
+        guard width > 1, height > 1, rgba.count == width * height * 4, alpha.count == width * height else {
+            return
+        }
+
+        let pixelCount = width * height
+        let infinity = Int.max / 4
+        var distance = [Int](repeating: infinity, count: pixelCount)
 
         var sr = 0
         var sg = 0
         var sb = 0
         var samples = 0
-        var hasColor = [Bool](repeating: false, count: width * height)
-        for i in 0 ..< (width * height) where alpha[i] > 192 {
-            let o = i * 4
+
+        for idx in 0 ..< pixelCount where alpha[idx] > 192 {
+            let o = idx * 4
             sr += Int(rgba[o])
             sg += Int(rgba[o + 1])
             sb += Int(rgba[o + 2])
             samples += 1
-            hasColor[i] = true
+            distance[idx] = 0
         }
-        let avg = samples > 0
-            ? (UInt8(sr / samples), UInt8(sg / samples), UInt8(sb / samples))
-            : (UInt8(0), UInt8(0), UInt8(0))
+        guard samples > 0 else { return }
 
-        let defringePasses = width * height > 2_000_000 ? 3 : 8
-        for _ in 0 ..< defringePasses {
-            var next = rgba
-            var nextHasColor = hasColor
-            var changed = false
-            for y in 0 ..< height {
-                for x in 0 ..< width {
-                    let idx = y * width + x
-                    guard alpha[idx] < 250 else { continue }
-                    var best: Int?
-                    var bestAlpha = Int(alpha[idx])
-                    for yy in max(0, y - 1) ... min(height - 1, y + 1) {
-                        for xx in max(0, x - 1) ... min(width - 1, x + 1) {
-                            let n = yy * width + xx
-                            guard n != idx, hasColor[n] else { continue }
-                            let a = Int(alpha[n])
-                            if a >= bestAlpha {
-                                bestAlpha = a
-                                best = n
-                            }
-                        }
-                    }
-                    if let best {
-                        let to = idx * 4
-                        let from = best * 4
-                        next[to] = rgba[from]
-                        next[to + 1] = rgba[from + 1]
-                        next[to + 2] = rgba[from + 2]
-                        nextHasColor[idx] = true
-                        changed = true
-                    }
+        let averageCardColor = (UInt8(sr / samples), UInt8(sg / samples), UInt8(sb / samples))
+
+        @inline(__always)
+        func relax(_ idx: Int, from neighbor: Int, cost: Int) {
+            let candidate = distance[neighbor] + cost
+            guard candidate < distance[idx] else { return }
+            let to = idx * 4
+            let from = neighbor * 4
+            rgba[to] = rgba[from]
+            rgba[to + 1] = rgba[from + 1]
+            rgba[to + 2] = rgba[from + 2]
+            distance[idx] = candidate
+        }
+
+        for y in 0 ..< height {
+            for x in 0 ..< width {
+                let idx = y * width + x
+                if x > 0 { relax(idx, from: idx - 1, cost: 10) }
+                if y > 0 {
+                    relax(idx, from: idx - width, cost: 10)
+                    if x > 0 { relax(idx, from: idx - width - 1, cost: 14) }
+                    if x + 1 < width { relax(idx, from: idx - width + 1, cost: 14) }
                 }
             }
-            rgba = next
-            hasColor = nextHasColor
-            if !changed { break }
         }
 
-        for i in 0 ..< (width * height) where alpha[i] < 8 && !hasColor[i] {
-            let o = i * 4
-            rgba[o] = avg.0
-            rgba[o + 1] = avg.1
-            rgba[o + 2] = avg.2
+        for y in stride(from: height - 1, through: 0, by: -1) {
+            for x in stride(from: width - 1, through: 0, by: -1) {
+                let idx = y * width + x
+                if x + 1 < width { relax(idx, from: idx + 1, cost: 10) }
+                if y + 1 < height {
+                    relax(idx, from: idx + width, cost: 10)
+                    if x + 1 < width { relax(idx, from: idx + width + 1, cost: 14) }
+                    if x > 0 { relax(idx, from: idx + width - 1, cost: 14) }
+                }
+            }
+        }
+
+        for idx in 0 ..< pixelCount where distance[idx] == infinity {
+            let o = idx * 4
+            rgba[o] = averageCardColor.0
+            rgba[o + 1] = averageCardColor.1
+            rgba[o + 2] = averageCardColor.2
         }
     }
+
+    #if DEBUG
+    static func debugDefringeRGBForTests(_ rgba: inout [UInt8], alpha: [UInt8], width: Int, height: Int) {
+        self.defringeRGB(&rgba, alpha: alpha, width: width, height: height)
+    }
+    #endif
 
     private static func cutoutMetrics(
         alpha: [UInt8], rgba: [UInt8], sourceRgba: [UInt8], width: Int, height: Int, crop: CGRect

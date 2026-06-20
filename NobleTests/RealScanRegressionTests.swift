@@ -220,6 +220,125 @@ final class RealScanRegressionTests: XCTestCase {
         XCTAssertFalse(summaries.isEmpty)
     }
 
+    func testRectifiedRealScanCutoutAuditAgainstDeviceExports() throws {
+        let defaultRoot = "/tmp/noble_goal_scan_audit"
+        let rootPath = Self.optInPath(
+            environmentKey: "NOBLE_RECTIFIED_REAL_SCAN_AUDIT_ROOT",
+            filePath: "/tmp/noble_rectified_real_scan_audit_root.txt"
+        )
+            ?? (FileManager.default.fileExists(atPath: defaultRoot) ? defaultRoot : nil)
+        guard let rootPath, !rootPath.isEmpty else {
+            throw XCTSkip("Set NOBLE_RECTIFIED_REAL_SCAN_AUDIT_ROOT to run the rectified real scan audit.")
+        }
+
+        let root = URL(fileURLWithPath: rootPath, isDirectory: true)
+        let outputRoot = URL(
+            fileURLWithPath: Self.optInPath(
+                environmentKey: "NOBLE_RECTIFIED_REAL_SCAN_AUDIT_OUTPUT",
+                filePath: "/tmp/noble_rectified_real_scan_audit_output.txt"
+            )
+                ?? "/tmp/noble_rectified_real_scan_cutout_audit",
+            isDirectory: true
+        )
+        try? FileManager.default.removeItem(at: outputRoot)
+        try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true)
+
+        let scans = try FileManager.default
+            .contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])
+            .filter { url in
+                (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        var summaries: [[String: Any]] = []
+        for scan in scans {
+            let scanOutput = outputRoot.appendingPathComponent(scan.lastPathComponent, isDirectory: true)
+            try FileManager.default.createDirectory(at: scanOutput, withIntermediateDirectories: true)
+            var scanSummary: [String: Any] = ["id": scan.lastPathComponent]
+
+            for side in ["front", "back"] {
+                guard let rectified = Self.loadImage(
+                    in: scan,
+                    names: ["diagnostic_\(side)_rectified.jpg", "\(side)_rect.jpg"]
+                ) else {
+                    continue
+                }
+
+                try rectified.jpegData(compressionQuality: 0.9)?
+                    .write(to: scanOutput.appendingPathComponent("\(side)_rectified_input.jpg"))
+                let texture = TextureEnhancer.viewerFaithful(rectified) ?? rectified
+                try texture.jpegData(compressionQuality: 0.9)?
+                    .write(to: scanOutput.appendingPathComponent("\(side)_texture.jpg"))
+
+                var sideSummary: [String: Any] = [
+                    "input": Self.imageSizeDictionary(rectified),
+                    "textureWidth": Int(texture.size.width.rounded()),
+                    "textureHeight": Int(texture.size.height.rounded())
+                ]
+
+                guard let segmentationRectification = PerspectiveRectifier.rectifiedSegmentationOutput(from: texture) else {
+                    sideSummary["rectifiedSegmentationOutput"] = nil
+                    scanSummary[side] = sideSummary
+                    let sideSummaryURL = scanOutput.appendingPathComponent("\(side)_summary.json")
+                    let sideData = try JSONSerialization.data(
+                        withJSONObject: sideSummary,
+                        options: [.prettyPrinted, .sortedKeys]
+                    )
+                    try sideData.write(to: sideSummaryURL)
+                    continue
+                }
+
+                try segmentationRectification.image.jpegData(compressionQuality: 0.9)?
+                    .write(to: scanOutput.appendingPathComponent("\(side)_segmented_rectified.jpg"))
+                sideSummary["rectifiedSegmentationOutput"] = Self.rectificationDictionary(segmentationRectification)
+
+                let source = segmentationRectification.boundaryFit?.candidate?.source ?? "unknownBoundary"
+                let cutout = CardMatteService.makeCutout(
+                    from: segmentationRectification.image,
+                    holderType: .raw,
+                    cornerRadiusFraction: segmentationRectification.cornerRadiusFraction,
+                    preciseCorners: segmentationRectification.preciseCorners,
+                    segmentationPolygon: segmentationRectification.alphaPolygon,
+                    boundaryRefinement: .interactive
+                )
+                try cutout?.image.pngData()?
+                    .write(to: scanOutput.appendingPathComponent("\(side)_segmented_cutout.png"))
+                sideSummary["cutout"] = Self.rawCutoutDictionary(
+                    cutout,
+                    boundarySource: source,
+                    rectifiedSize: segmentationRectification.image.size,
+                    preciseCorners: segmentationRectification.preciseCorners
+                ) as Any
+                sideSummary["transparentRGBContamination"] = cutout.map {
+                    Self.transparentRGBContaminationDictionary($0.image)
+                } as Any
+
+                scanSummary[side] = sideSummary
+
+                let sideSummaryURL = scanOutput.appendingPathComponent("\(side)_summary.json")
+                let sideData = try JSONSerialization.data(
+                    withJSONObject: sideSummary,
+                    options: [.prettyPrinted, .sortedKeys]
+                )
+                try sideData.write(to: sideSummaryURL)
+            }
+
+            summaries.append(scanSummary)
+            let partialURL = outputRoot.appendingPathComponent("summary_partial.json")
+            let partialData = try JSONSerialization.data(
+                withJSONObject: summaries,
+                options: [.prettyPrinted, .sortedKeys]
+            )
+            try partialData.write(to: partialURL)
+        }
+
+        let summaryURL = outputRoot.appendingPathComponent("summary.json")
+        let data = try JSONSerialization.data(withJSONObject: summaries, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: summaryURL)
+        print("Rectified real scan cutout audit summary: \(summaryURL.path)")
+        XCTAssertFalse(summaries.isEmpty)
+    }
+
     private static func optInPath(environmentKey: String, filePath: String) -> String? {
         if let value = ProcessInfo.processInfo.environment[environmentKey],
            !value.isEmpty {
@@ -479,6 +598,85 @@ final class RealScanRegressionTests: XCTestCase {
             "edgeCompletenessScore": metrics.edgeCompletenessScore,
             "transparentBorderErrorPx": metrics.transparentBorderErrorPx,
             "alphaFillRatio": metrics.alphaFillRatio
+        ]
+    }
+
+    private static func transparentRGBContaminationDictionary(_ image: UIImage) -> [String: Any] {
+        guard let cg = image.cgImage else {
+            return ["sampled": 0, "contaminated": 0, "score": 0]
+        }
+        let width = cg.width
+        let height = cg.height
+        guard width > 1, height > 1 else {
+            return ["sampled": 0, "contaminated": 0, "score": 0]
+        }
+
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        guard let ctx = CGContext(
+            data: &rgba,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return ["sampled": 0, "contaminated": 0, "score": 0]
+        }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var sampled = 0
+        var contaminated = 0
+        for y in 0 ..< height {
+            for x in 0 ..< width {
+                let idx = y * width + x
+                let o = idx * 4
+                guard rgba[o + 3] < 8 else { continue }
+
+                var nr = 0
+                var ng = 0
+                var nb = 0
+                var ns = 0
+                for yy in max(0, y - 4) ... min(height - 1, y + 4) {
+                    for xx in max(0, x - 4) ... min(width - 1, x + 4) {
+                        let n = (yy * width + xx) * 4
+                        guard rgba[n + 3] > 192 else { continue }
+                        nr += Int(rgba[n])
+                        ng += Int(rgba[n + 1])
+                        nb += Int(rgba[n + 2])
+                        ns += 1
+                    }
+                }
+                guard ns > 0 else { continue }
+
+                sampled += 1
+                let dr = Double(rgba[o]) - Double(nr) / Double(ns)
+                let dg = Double(rgba[o + 1]) - Double(ng) / Double(ns)
+                let db = Double(rgba[o + 2]) - Double(nb) / Double(ns)
+                let distance = sqrt(dr * dr + dg * dg + db * db) / 441.7
+                if distance > 0.24 {
+                    contaminated += 1
+                }
+            }
+        }
+
+        return [
+            "sampled": sampled,
+            "contaminated": contaminated,
+            "score": sampled > 0 ? Double(contaminated) / Double(sampled) : 0
+        ]
+    }
+
+    private static func imageSizeDictionary(_ image: UIImage) -> [String: Any] {
+        guard let cg = image.normalizedUp()?.cgImage else {
+            return [
+                "width": Int(image.size.width.rounded()),
+                "height": Int(image.size.height.rounded())
+            ]
+        }
+        return [
+            "width": cg.width,
+            "height": cg.height
         ]
     }
 

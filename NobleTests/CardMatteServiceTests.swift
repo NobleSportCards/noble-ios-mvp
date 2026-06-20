@@ -304,6 +304,75 @@ final class CardMatteServiceTests: XCTestCase {
         XCTAssertLessThan(cutout.metrics.rgbContaminationScore, 0.035)
     }
 
+    #if DEBUG
+    func testLargeTransparentPixelsUseNearestCardEdgeRGB() throws {
+        let w = 1503
+        let h = 2100
+        let card = CGRect(x: 100, y: 126, width: 1303, height: 1848)
+        let radius = 92.0
+        let table = (r: UInt8(142), g: UInt8(86), b: UInt8(38))
+        let edge = (r: UInt8(236), g: UInt8(238), b: UInt8(230))
+        let center = (r: UInt8(216), g: UInt8(38), b: UInt8(22))
+
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        var alpha = [UInt8](repeating: 0, count: w * h)
+
+        func insideRoundedCard(_ x: Int, _ y: Int) -> Bool {
+            let px = Double(x) + 0.5
+            let py = Double(y) + 0.5
+            guard px >= card.minX, px < card.maxX, py >= card.minY, py < card.maxY else { return false }
+            let cx = px < card.minX + radius ? card.minX + radius :
+                (px >= card.maxX - radius ? card.maxX - radius : px)
+            let cy = py < card.minY + radius ? card.minY + radius :
+                (py >= card.maxY - radius ? card.maxY - radius : py)
+            let dx = px - cx
+            let dy = py - cy
+            return dx * dx + dy * dy <= radius * radius
+        }
+
+        for y in 0 ..< h {
+            for x in 0 ..< w {
+                let idx = y * w + x
+                let o = idx * 4
+                if insideRoundedCard(x, y) {
+                    alpha[idx] = 255
+                    let inBorder = Double(x) < card.minX + 116 ||
+                        Double(x) >= card.maxX - 116 ||
+                        Double(y) < card.minY + 116 ||
+                        Double(y) >= card.maxY - 116
+                    let color = inBorder ? edge : center
+                    rgba[o] = color.r
+                    rgba[o + 1] = color.g
+                    rgba[o + 2] = color.b
+                    rgba[o + 3] = 255
+                } else {
+                    rgba[o] = table.r
+                    rgba[o + 1] = table.g
+                    rgba[o + 2] = table.b
+                    rgba[o + 3] = 0
+                }
+            }
+        }
+
+        let transparentCorner = (Int(card.minX) + 8, Int(card.minY) + 8)
+        let cornerIdx = transparentCorner.1 * w + transparentCorner.0
+        XCTAssertEqual(alpha[cornerIdx], 0, "sample must sit outside the rounded card corner")
+
+        CardMatteService.debugDefringeRGBForTests(&rgba, alpha: alpha, width: w, height: h)
+
+        let corner = cornerIdx * 4
+        XCTAssertEqual(rgba[corner + 3], 0, "defringe must not change alpha")
+        XCTAssertGreaterThan(rgba[corner], 220)
+        XCTAssertGreaterThan(rgba[corner + 1], 220)
+        XCTAssertGreaterThan(rgba[corner + 2], 210)
+
+        let centerIdx = (Int(card.midY) * w + Int(card.midX)) * 4
+        XCTAssertEqual(rgba[centerIdx], center.r)
+        XCTAssertEqual(rgba[centerIdx + 1], center.g)
+        XCTAssertEqual(rgba[centerIdx + 2], center.b)
+    }
+    #endif
+
     func testSegmentationPolygonCutoutFollowsOuterContour() throws {
         let w = 700, h = 980
         let polygon = [
