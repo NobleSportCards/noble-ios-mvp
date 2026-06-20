@@ -33,6 +33,15 @@ struct RectificationOutput {
 }
 
 enum PerspectiveRectifier {
+    #if DEBUG
+    struct RectifiedSegmentationProbeCandidate {
+        let label: String
+        let image: UIImage
+        let segmentation: MLCardSegmenter.Segmentation?
+        let rectification: RectificationOutput?
+    }
+    #endif
+
     /// Canonical texture height; the width comes from `canonicalCardAspect`
     /// (card-like detections are snapped to the true 0.716 card ratio so
     /// perspective foreshortening can't distort them), or the detected aspect
@@ -717,6 +726,155 @@ enum PerspectiveRectifier {
         )
     }
 
+    static func rectifiedSegmentationOutput(from image: UIImage) -> RectificationOutput? {
+        guard let normalized = image.normalizedUp(),
+              let cg = normalized.cgImage,
+              let segmentation = MLCardSegmenter.shared.segmentBest(in: cg)
+        else { return nil }
+
+        let imageSize = CGSize(width: cg.width, height: cg.height)
+        guard self.isPlausibleRectifiedSegmentation(segmentation, imageSize: imageSize) else { return nil }
+
+        let margin = self.segmentationGutterMargin
+        guard let squared = applyCorrection(
+            cgImage: cg,
+            quad: segmentation.boundary,
+            margin: margin,
+            forceTargetAspect: self.canonicalCardAspect
+        ) else { return nil }
+
+        guard let alphaPolygon = self.rectifiedAlphaPolygon(
+            segmentation.polygon,
+            sourceQuad: segmentation.boundary,
+            margin: margin,
+            imageSize: imageSize
+        ) else { return nil }
+
+        let corners = self.rectifiedPhysicalQuad(
+            sourceQuad: segmentation.boundary,
+            margin: margin,
+            imageSize: imageSize
+        ) ?? self.destinationQuad(margin: margin)
+
+        return RectificationOutput(
+            image: squared,
+            usedCropFallback: false,
+            cornerRadiusFraction: self.canonicalCornerRadiusFraction,
+            preciseCorners: corners,
+            boundaryFit: self.boundaryFit(
+                corners: corners,
+                radius: self.canonicalCornerRadiusFraction,
+                source: "mlSegRectifiedOuterCard"
+            ),
+            alphaPolygon: alphaPolygon
+        )
+    }
+
+    #if DEBUG
+    static func rectifiedSegmentationProbeCandidates(
+        from image: UIImage,
+        videoFieldOfView: Float? = nil
+    ) -> [RectifiedSegmentationProbeCandidate] {
+        guard let normalized = image.normalizedUp(),
+              let cg = normalized.cgImage
+        else { return [] }
+
+        let imageSize = CGSize(width: cg.width, height: cg.height)
+        let intrinsics = self.intrinsics(videoFieldOfView: videoFieldOfView, imageSize: imageSize)
+        var candidates: [RectifiedSegmentationProbeCandidate] = []
+
+        func appendCandidate(label: String, quad: CardQuad, margin: CGFloat, forceCanonical: Bool) {
+            guard let warped = applyCorrection(
+                cgImage: cg,
+                quad: quad,
+                margin: margin,
+                intrinsics: intrinsics,
+                forceTargetAspect: forceCanonical ? self.canonicalCardAspect : nil
+            ),
+                  let warpedCG = warped.normalizedUp()?.cgImage
+            else { return }
+
+            candidates.append(
+                RectifiedSegmentationProbeCandidate(
+                    label: label,
+                    image: warped,
+                    segmentation: MLCardSegmenter.shared.segmentBest(in: warpedCG),
+                    rectification: self.rectifiedSegmentationOutput(from: warped)
+                )
+            )
+        }
+
+        if let detection = MLCardDetector.shared.detectBest(in: cg) {
+            let box = detection.boundingBox
+            let boxQuad = CardQuad(
+                topLeft: CGPoint(x: box.minX, y: box.minY),
+                topRight: CGPoint(x: box.maxX, y: box.minY),
+                bottomRight: CGPoint(x: box.maxX, y: box.maxY),
+                bottomLeft: CGPoint(x: box.minX, y: box.maxY)
+            )
+            for margin in [CGFloat(0), self.segmentationGutterMargin, self.conservativeGutterMargin] {
+                appendCandidate(
+                    label: String(format: "detectorBox_m%.3f", Double(margin)),
+                    quad: boxQuad,
+                    margin: margin,
+                    forceCanonical: true
+                )
+            }
+
+            for padding in [CGFloat(0.08), CGFloat(0.16), CGFloat(0.28), CGFloat(0.40)] {
+                let roi = detection.refinementROI(padding: padding)
+                let roiQuad = CardQuad(
+                    topLeft: CGPoint(x: roi.minX, y: roi.minY),
+                    topRight: CGPoint(x: roi.maxX, y: roi.minY),
+                    bottomRight: CGPoint(x: roi.maxX, y: roi.maxY),
+                    bottomLeft: CGPoint(x: roi.minX, y: roi.maxY)
+                )
+                appendCandidate(
+                    label: String(format: "detectorROI_p%.2f_m0", Double(padding)),
+                    quad: roiQuad,
+                    margin: 0,
+                    forceCanonical: true
+                )
+            }
+
+            for (index, seed) in self.detectorAspectSeeds(detection: detection, imageSize: imageSize).enumerated() {
+                appendCandidate(
+                    label: "aspectSeed\(index)_mConservative",
+                    quad: seed,
+                    margin: self.conservativeGutterMargin,
+                    forceCanonical: true
+                )
+            }
+
+            if let edge = self.detectorEdgeRefinedBoundary(cg: cg, detection: detection, imageSize: imageSize) {
+                appendCandidate(
+                    label: "detectorEdge_mSegmentation",
+                    quad: edge.quad,
+                    margin: self.segmentationGutterMargin,
+                    forceCanonical: true
+                )
+                appendCandidate(
+                    label: "detectorEdge_mConservative",
+                    quad: edge.quad,
+                    margin: self.conservativeGutterMargin,
+                    forceCanonical: true
+                )
+            }
+        }
+
+        if let precise = self.detectPreciseCorners(cg) {
+            appendCandidate(
+                label: "preciseCorners_mConservative",
+                quad: precise.quad,
+                margin: self.conservativeGutterMargin,
+                forceCanonical: true
+            )
+        }
+
+        return candidates
+    }
+    #endif
+
     private static func opencvOriginalRectify(cg: CGImage, near reference: CardQuad?) -> RectificationOutput? {
         guard OpenCVCardPipeline.isAvailable else { return nil }
 
@@ -1255,6 +1413,27 @@ enum PerspectiveRectifier {
             && (0.82 ... 1.08).contains(heightRatio)
             && fill >= 0.55
             && minInset >= 0.004
+    }
+
+    private static func isPlausibleRectifiedSegmentation(
+        _ segmentation: MLCardSegmenter.Segmentation,
+        imageSize: CGSize
+    ) -> Bool {
+        guard imageSize.width > 0, imageSize.height > 0 else { return false }
+        guard segmentation.polygon.count >= 8 else { return false }
+        let box = segmentation.boundary.boundingBox
+        guard box.width > 0, box.height > 0 else { return false }
+
+        let pixelAspect = (box.width * imageSize.width) / max(1, box.height * imageSize.height)
+        let fill = box.width * box.height
+        let inset = min(box.minX, box.minY, 1 - box.maxX, 1 - box.maxY)
+        let imageAspect = imageSize.width / imageSize.height
+        let angle = segmentation.boundary.maxCornerAngleDeviation(aspect: imageAspect)
+
+        return (0.670 ... 0.770).contains(pixelAspect)
+            && (0.58 ... 0.96).contains(fill)
+            && inset >= 0.004
+            && angle <= 24
     }
 
     private static func boundingBox(of points: [CGPoint]) -> CGRect {

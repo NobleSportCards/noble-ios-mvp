@@ -93,6 +93,127 @@ final class RealScanRegressionTests: XCTestCase {
         }
     }
 
+    func testRealScanSegmenterProbeAgainstDeviceExports() throws {
+        let rootPath = ProcessInfo.processInfo.environment["NOBLE_REAL_SCAN_SEGMENTER_PROBE_ROOT"]
+        guard let rootPath, !rootPath.isEmpty else {
+            throw XCTSkip("Set NOBLE_REAL_SCAN_SEGMENTER_PROBE_ROOT to probe real scan segmenter coverage.")
+        }
+
+        let root = URL(fileURLWithPath: rootPath, isDirectory: true)
+        let outputRoot = URL(fileURLWithPath: "/tmp/noble_real_scan_segmenter_probe", isDirectory: true)
+        try? FileManager.default.removeItem(at: outputRoot)
+        try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true)
+
+        let scans = try FileManager.default
+            .contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])
+            .filter { url in
+                (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        var summaries: [[String: Any]] = []
+        for scan in scans {
+            var scanSummary: [String: Any] = ["id": scan.lastPathComponent]
+            for (key, names) in [
+                ("frontOriginal", ["diagnostic_front_original.jpg", "front.jpg"]),
+                ("frontRectifiedExport", ["diagnostic_front_rectified.jpg", "front_rectified_current.jpg", "front_rect.jpg"]),
+                ("frontTextureExport", ["front_texture_for_raw_cutout.jpg"]),
+                ("backOriginal", ["diagnostic_back_original.jpg", "back.jpg"]),
+                ("backRectifiedExport", ["diagnostic_back_rectified.jpg", "back_rectified_current.jpg", "back_rect.jpg"]),
+                ("backTextureExport", ["back_texture_for_raw_cutout.jpg"])
+            ] {
+                guard let image = Self.loadImage(in: scan, names: names),
+                      let cg = image.normalizedUp()?.cgImage else {
+                    continue
+                }
+                var imageSummary: [String: Any] = [:]
+                imageSummary["segmenter"] = Self.segmenterDictionary(MLCardSegmenter.shared.segmentBest(in: cg)) as Any
+                if key.contains("Rectified") || key.contains("Texture") {
+                    imageSummary["rectifiedSegmentationOutput"] = Self.rectificationDictionary(
+                        PerspectiveRectifier.rectifiedSegmentationOutput(from: image)
+                    ) as Any
+                }
+                if key == "frontOriginal" || key == "backOriginal" {
+                    let reduction = GlareReducer.compositeRectifiedWithReport(
+                        frames: [image],
+                        liveQuadHint: nil,
+                        manualQuad: nil,
+                        videoFieldOfView: nil
+                    )
+                    imageSummary["runtimeRectification"] = Self.runtimeRectificationDictionary(
+                        reduction.rectification
+                    ) as Any
+                }
+                scanSummary[key] = imageSummary
+            }
+            summaries.append(scanSummary)
+        }
+
+        let summaryURL = outputRoot.appendingPathComponent("summary.json")
+        let data = try JSONSerialization.data(withJSONObject: summaries, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: summaryURL)
+        print("Real scan segmenter probe summary: \(summaryURL.path)")
+        XCTAssertFalse(summaries.isEmpty)
+    }
+
+    func testRealScanRectifiedSegmentationWarpProbeAgainstDeviceExports() throws {
+        let rootPath = ProcessInfo.processInfo.environment["NOBLE_REAL_SCAN_WARP_PROBE_ROOT"]
+        guard let rootPath, !rootPath.isEmpty else {
+            throw XCTSkip("Set NOBLE_REAL_SCAN_WARP_PROBE_ROOT to probe real scan segmentation warp candidates.")
+        }
+
+        let root = URL(fileURLWithPath: rootPath, isDirectory: true)
+        let outputRoot = URL(fileURLWithPath: "/tmp/noble_real_scan_warp_probe", isDirectory: true)
+        try? FileManager.default.removeItem(at: outputRoot)
+        try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true)
+
+        let scans = try FileManager.default
+            .contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])
+            .filter { url in
+                (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        var summaries: [[String: Any]] = []
+        for scan in scans {
+            let scanOutput = outputRoot.appendingPathComponent(scan.lastPathComponent, isDirectory: true)
+            try FileManager.default.createDirectory(at: scanOutput, withIntermediateDirectories: true)
+            var scanSummary: [String: Any] = ["id": scan.lastPathComponent]
+
+            for (side, names) in [
+                ("front", ["diagnostic_front_original.jpg", "front.jpg"]),
+                ("back", ["diagnostic_back_original.jpg", "back.jpg"])
+            ] {
+                guard let image = Self.loadImage(in: scan, names: names) else { continue }
+                let candidates = PerspectiveRectifier.rectifiedSegmentationProbeCandidates(from: image)
+                var candidateSummaries: [[String: Any]] = []
+                for (index, candidate) in candidates.enumerated() {
+                    let safeLabel = candidate.label
+                        .replacingOccurrences(of: ".", with: "_")
+                        .replacingOccurrences(of: "/", with: "_")
+                    let filename = "\(side)_\(String(format: "%02d", index))_\(safeLabel).jpg"
+                    try candidate.image.jpegData(compressionQuality: 0.88)?
+                        .write(to: scanOutput.appendingPathComponent(filename))
+                    candidateSummaries.append([
+                        "index": index,
+                        "label": candidate.label,
+                        "image": filename,
+                        "segmentation": Self.segmenterDictionary(candidate.segmentation) as Any,
+                        "rectifiedSegmentationOutput": Self.rectificationDictionary(candidate.rectification) as Any
+                    ])
+                }
+                scanSummary[side] = candidateSummaries
+            }
+            summaries.append(scanSummary)
+        }
+
+        let summaryURL = outputRoot.appendingPathComponent("summary.json")
+        let data = try JSONSerialization.data(withJSONObject: summaries, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: summaryURL)
+        print("Real scan warp probe summary: \(summaryURL.path)")
+        XCTAssertFalse(summaries.isEmpty)
+    }
+
     private func runRealScanAudit(forceIncludeBackPipeline: Bool? = nil) throws {
         let defaultRoot = "/tmp/noble_goal_scan_audit"
         let rootPath = ProcessInfo.processInfo.environment["NOBLE_REAL_SCAN_AUDIT_ROOT"]
@@ -374,6 +495,40 @@ final class RealScanRegressionTests: XCTestCase {
         }
 
         return output
+    }
+
+    private static func segmenterDictionary(_ segmentation: MLCardSegmenter.Segmentation?) -> [String: Any]? {
+        guard let segmentation else { return nil }
+        return [
+            "confidence": segmentation.confidence,
+            "source": segmentation.source,
+            "polygonCount": segmentation.polygon.count,
+            "box": Self.rectDictionary(segmentation.boundary.boundingBox),
+            "quad": Self.quadDictionary(segmentation.boundary)
+        ]
+    }
+
+    private static func rectificationDictionary(_ rectification: RectificationOutput?) -> [String: Any]? {
+        guard let rectification else { return nil }
+        return [
+            "source": rectification.boundaryFit?.candidate?.source as Any,
+            "hasAlphaPolygon": rectification.alphaPolygon != nil,
+            "cornerRadiusFraction": rectification.cornerRadiusFraction,
+            "preciseCorners": rectification.preciseCorners.map(Self.quadDictionary) as Any,
+            "width": Int(rectification.image.size.width.rounded()),
+            "height": Int(rectification.image.size.height.rounded())
+        ]
+    }
+
+    private static func runtimeRectificationDictionary(_ rectification: RectificationOutput) -> [String: Any] {
+        [
+            "source": rectification.boundaryFit?.candidate?.source as Any,
+            "width": Int(rectification.image.size.width.rounded()),
+            "height": Int(rectification.image.size.height.rounded()),
+            "rectifiedSegmentationOutput": Self.rectificationDictionary(
+                PerspectiveRectifier.rectifiedSegmentationOutput(from: rectification.image)
+            ) as Any
+        ]
     }
 
     private static func quadDictionary(_ quad: CardQuad) -> [String: Any] {

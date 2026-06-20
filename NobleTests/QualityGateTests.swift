@@ -194,6 +194,7 @@ final class QualityGateTests: XCTestCase {
 
     func testOnlyTrueSegmentationOrRefinedManualBoundaryAvoidsManualRescue() {
         XCTAssertFalse(CardProcessingPipeline.boundaryRequiresReview("mlSegOuterCard"))
+        XCTAssertFalse(CardProcessingPipeline.boundaryRequiresReview("mlSegRectifiedOuterCard"))
         XCTAssertFalse(CardProcessingPipeline.boundaryRequiresReview("manualOuterCardSafe"))
 
         XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("manualOuterCard"))
@@ -304,7 +305,7 @@ final class QualityGateTests: XCTestCase {
             alphaBBoxAspect: 0.7157068063,
             opaqueBackgroundPixelCount: 0,
             backgroundSliverScore: 0,
-            rgbContaminationScore: 0.022,
+            rgbContaminationScore: 0.002,
             edgeCompletenessScore: 1,
             transparentBorderErrorPx: 0
         )
@@ -336,6 +337,38 @@ final class QualityGateTests: XCTestCase {
                 preciseCorners: conservativeSeedBox
             )
         )
+    }
+
+    func testDetectorEdgeRecoveredCutoutRejectsVisibleRGBContamination() {
+        let contaminatedMetrics = CardMatteService.CutoutMetrics(
+            alphaBounds: CGRect(x: 68, y: 95, width: 1367, height: 1910),
+            alphaBBoxAspect: 0.7157068063,
+            opaqueBackgroundPixelCount: 0,
+            backgroundSliverScore: 0,
+            rgbContaminationScore: 0.010,
+            edgeCompletenessScore: 1,
+            transparentBorderErrorPx: 0
+        )
+        let contaminatedCutout = CardMatteService.Cutout(
+            image: UIImage.makeSolidForQualityGateTests(size: CGSize(width: 1371, height: 1914)),
+            cornerRadiusFraction: 0.04,
+            metrics: contaminatedMetrics
+        )
+        let conservativeSeedBox = CardQuad(
+            topLeft: CGPoint(x: 0.10, y: 0.10),
+            topRight: CGPoint(x: 0.90, y: 0.10),
+            bottomRight: CGPoint(x: 0.90, y: 0.90),
+            bottomLeft: CGPoint(x: 0.10, y: 0.90)
+        )
+
+        let diagnostics = CardProcessingPipeline.cutoutKeepDiagnostics(
+            contaminatedCutout,
+            boundarySource: "mlDetectorEdgeRefinedOuterCard",
+            rectifiedSize: CGSize(width: 1503, height: 2100),
+            preciseCorners: conservativeSeedBox
+        )
+        XCTAssertFalse(diagnostics.cleanRecoveredDetectorBoundary)
+        XCTAssertFalse(diagnostics.keep)
     }
 
     func testDetectorEdgeRecoveredCutoutStillRejectsFullCanvasMatte() {

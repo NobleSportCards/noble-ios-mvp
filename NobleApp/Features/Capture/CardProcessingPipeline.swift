@@ -15,6 +15,7 @@ struct CardProcessingProgressUpdate: Equatable {
 
 enum CardProcessingPipeline {
     typealias ProgressHandler = (CardProcessingProgressUpdate) async -> Void
+    private static let maxCleanRecoveredDetectorRGBContamination = 0.006
 
     static func process(_ capture: CaptureResult) -> ProcessedCardAsset {
         self.processLocal(capture)
@@ -187,7 +188,9 @@ enum CardProcessingPipeline {
             manualQuad: manualQuadHint,
             videoFieldOfView: side.videoFieldOfView
         )
-        let rectification = reduction.rectification
+        let rectification = self.refineRectificationWithRectifiedSegmentationIfAvailable(
+            rectification: reduction.rectification
+        )
         let texture = TextureEnhancer.viewerFaithful(rectification.image) ?? rectification.image
         let cutout = self.makeCutout(from: texture, holderType: holderType, rectification: rectification)
 
@@ -229,7 +232,9 @@ enum CardProcessingPipeline {
             manualQuad: manualQuadHint,
             videoFieldOfView: side.videoFieldOfView
         )
-        let rectification = reduction.rectification
+        let rectification = self.refineRectificationWithRectifiedSegmentationIfAvailable(
+            rectification: reduction.rectification
+        )
 
         await stage(
             0.46,
@@ -276,6 +281,18 @@ enum CardProcessingPipeline {
         )
 
         return SideResult(original: original, texture: texture, cutout: cutout, report: report)
+    }
+
+    private static func refineRectificationWithRectifiedSegmentationIfAvailable(
+        rectification: RectificationOutput
+    ) -> RectificationOutput {
+        let source = rectification.boundaryFit?.candidate?.source ?? "unknownBoundary"
+        guard self.boundaryRequiresReview(source),
+              let segmented = PerspectiveRectifier.rectifiedSegmentationOutput(from: rectification.image)
+        else {
+            return rectification
+        }
+        return segmented
     }
 
     private static func frameDetail(count: Int, sideName: String) -> String {
@@ -521,7 +538,7 @@ enum CardProcessingPipeline {
 
     static func boundaryRequiresReview(_ source: String) -> Bool {
         switch source {
-        case "mlSegOuterCard", "manualOuterCardSafe":
+        case "mlSegOuterCard", "mlSegRectifiedOuterCard", "manualOuterCardSafe":
             return false
         default:
             return true
@@ -619,6 +636,7 @@ enum CardProcessingPipeline {
               rectifiedSize.height > 0,
               (0.706 ... 0.726).contains(metrics.alphaBBoxAspect),
               metrics.backgroundSliverScore <= ProcessingQualityReport.rescueBackgroundSliverScore,
+              metrics.rgbContaminationScore <= self.maxCleanRecoveredDetectorRGBContamination,
               metrics.transparentBorderErrorPx <= 0.5,
               metrics.opaqueBackgroundPixelCount == 0,
               metrics.edgeCompletenessScore >= 0.995
