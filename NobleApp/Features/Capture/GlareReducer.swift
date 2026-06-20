@@ -105,6 +105,7 @@ enum GlareReducer {
             preciseCorners: finalized.preciseCorners,
             boundaryFit: finalized.boundaryFit,
             alphaBounds: finalized.alphaBounds,
+            alphaPolygon: finalized.alphaPolygon,
             warpModel: finalized.warpModel,
             curvatureScore: finalized.curvatureScore
         )
@@ -224,6 +225,7 @@ enum GlareReducer {
             preciseCorners: fallback.preciseCorners,
             boundaryFit: fallback.boundaryFit,
             alphaBounds: fallback.alphaBounds,
+            alphaPolygon: fallback.alphaPolygon,
             warpModel: fallback.warpModel,
             curvatureScore: fallback.curvatureScore
         )

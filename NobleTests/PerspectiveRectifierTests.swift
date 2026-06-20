@@ -96,6 +96,10 @@ final class PerspectiveRectifierTests: XCTestCase {
         XCTAssertTrue(PerspectiveRectifier.attemptsCompositeRefinement(for: "fallbackOuterCard"))
         XCTAssertTrue(PerspectiveRectifier.attemptsCompositeRefinement(for: "manualOuterCardSafe"))
 
+        XCTAssertFalse(
+            PerspectiveRectifier.attemptsCompositeRefinement(for: "mlSegOuterCard"),
+            "True segmentation must preserve its polygon as matte authority instead of replacing it with composite corners."
+        )
         XCTAssertFalse(PerspectiveRectifier.attemptsCompositeRefinement(for: "manualOuterCard"))
     }
 

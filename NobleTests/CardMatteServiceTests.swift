@@ -336,7 +336,8 @@ final class CardMatteServiceTests: XCTestCase {
             from: cardOnTable(w, h, quad: actualQuad),
             cornerRadiusFraction: 0.04,
             preciseCorners: nil,
-            segmentationPolygon: polygon
+            segmentationPolygon: polygon,
+            boundaryRefinement: .interactive
         ))
 
         XCTAssertGreaterThanOrEqual(
@@ -391,7 +392,8 @@ final class CardMatteServiceTests: XCTestCase {
             from: cardOnTable(w, h, quad: actualQuad),
             cornerRadiusFraction: 0.04,
             preciseCorners: nil,
-            segmentationPolygon: polygon
+            segmentationPolygon: polygon,
+            boundaryRefinement: .interactive
         ))
 
         XCTAssertGreaterThanOrEqual(
@@ -731,7 +733,8 @@ final class CardMatteServiceTests: XCTestCase {
         let rightCutout = try XCTUnwrap(CardMatteService.makeCutout(
             from: cardOnTable(w, h, quad: actualQuad),
             cornerRadiusFraction: 0.04,
-            preciseCorners: subtlyInsideRight
+            preciseCorners: subtlyInsideRight,
+            boundaryRefinement: .interactive
         ))
         XCTAssertGreaterThanOrEqual(
             rightCutout.metrics.alphaBounds.maxX,
@@ -743,7 +746,8 @@ final class CardMatteServiceTests: XCTestCase {
         let leftCutout = try XCTUnwrap(CardMatteService.makeCutout(
             from: cardOnTable(w, h, quad: actualQuad),
             cornerRadiusFraction: 0.04,
-            preciseCorners: subtlyInsideLeft
+            preciseCorners: subtlyInsideLeft,
+            boundaryRefinement: .interactive
         ))
         XCTAssertLessThanOrEqual(
             leftCutout.metrics.alphaBounds.minX,
@@ -771,7 +775,8 @@ final class CardMatteServiceTests: XCTestCase {
         let cutout = try XCTUnwrap(CardMatteService.makeCutout(
             from: cardOnTable(w, h, quad: actualQuad),
             cornerRadiusFraction: 0.04,
-            preciseCorners: inwardRightQuad
+            preciseCorners: inwardRightQuad,
+            boundaryRefinement: .interactive
         ))
 
         XCTAssertGreaterThanOrEqual(
@@ -806,7 +811,8 @@ final class CardMatteServiceTests: XCTestCase {
         guard let cutout = CardMatteService.makeCutout(
             from: cardOnTable(w, h, quad: actualQuad),
             cornerRadiusFraction: 0.04,
-            preciseCorners: aggressivelyInwardQuad
+            preciseCorners: aggressivelyInwardQuad,
+            boundaryRefinement: .interactive
         ) else { return XCTFail("quad cutout returned nil") }
 
         XCTAssertGreaterThanOrEqual(

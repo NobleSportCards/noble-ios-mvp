@@ -176,11 +176,14 @@ final class MLCardSegmenter {
     static let shared = MLCardSegmenter()
 
     private let model: VNCoreMLModel?
-    private let minimumConfidence: Float = 0.25
-    private static let yoloMaskThreshold: Float = 0.5
-    /// Keep the object/class confidence gate strict, but use a slightly lower
-    /// mask threshold for the physical contour. A too-tight probability cutoff
-    /// can shave the visible printed border before rectification.
+    private static let minimumConfidence: Float = 0.25
+    /// The object/class score gate should match the segmenter's public
+    /// confidence contract. Geometry and polygon gates below still decide
+    /// whether a moderate-confidence mask can become crop authority.
+    private static let minimumCandidateConfidence: Float = 0.25
+    /// Use a slightly lower mask threshold for the physical contour. A too-tight
+    /// probability cutoff can shave the visible printed border before
+    /// rectification.
     private static let outerBoundaryMaskThreshold: Float = 0.38
 
     init(bundle: Bundle = .main) {
@@ -204,9 +207,9 @@ final class MLCardSegmenter {
         let observations = request.results ?? []
         var segmentations = observations
             .compactMap { Self.segmentation(from: $0, imageSize: imageSize) }
-            .filter { $0.confidence >= self.minimumConfidence }
+            .filter { $0.confidence >= Self.minimumConfidence }
         if let yoloSegmentation = Self.yoloSegmentation(from: observations, imageSize: imageSize),
-           yoloSegmentation.confidence >= self.minimumConfidence {
+           yoloSegmentation.confidence >= Self.minimumConfidence {
             segmentations.append(yoloSegmentation)
         }
 
@@ -591,7 +594,7 @@ final class MLCardSegmenter {
                 let raw = self.yoloDetectionValue(detections, attribute: 4 + classIndex, candidate: candidate)
                 score = max(score, self.confidence(raw))
             }
-            guard score >= self.yoloMaskThreshold else { continue }
+            guard score >= Self.minimumCandidateConfidence else { continue }
             scoredCandidates.append((candidate, score))
         }
 
@@ -665,7 +668,7 @@ final class MLCardSegmenter {
         return self.value(prototype.array, atSqueezed: squeezedIndex)
     }
 
-    private static func thresholdedMask(_ values: [Float], threshold: Float = yoloMaskThreshold) -> [UInt8] {
+    private static func thresholdedMask(_ values: [Float], threshold: Float = outerBoundaryMaskThreshold) -> [UInt8] {
         let needsSigmoid = values.contains { $0 < 0 || $0 > 1 }
         return values.map { raw in
             let value = needsSigmoid ? self.sigmoid(raw) : raw

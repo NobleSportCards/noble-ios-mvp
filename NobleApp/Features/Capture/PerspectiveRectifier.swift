@@ -331,13 +331,18 @@ enum PerspectiveRectifier {
     ) -> RectificationOutput? {
         let imageSize = CGSize(width: cg.width, height: cg.height)
         if let segmentation = MLCardSegmenter.shared.segmentBest(in: cg) {
-            let seed = self.edgeRefinedOriginalBoundary(
+            var candidateSeeds: [(quad: CardQuad, radius: CGFloat)] = []
+            if let refinedSeed = self.edgeRefinedOriginalBoundary(
                 cg: cg,
                 seed: segmentation.boundary,
                 seedRadius: self.canonicalCornerRadiusFraction
-            ) ?? (quad: segmentation.boundary, radius: self.canonicalCornerRadiusFraction)
-            if self.isPlausibleOriginalOuterBoundary(seed.quad, imageSize: imageSize),
-               let segmented = {
+            ) {
+                candidateSeeds.append(refinedSeed)
+            }
+            candidateSeeds.append((quad: segmentation.boundary, radius: self.canonicalCornerRadiusFraction))
+
+            for seed in candidateSeeds where self.isPlausibleOriginalOuterBoundary(seed.quad, imageSize: imageSize) {
+                if let segmented = {
                    let alphaPolygon = self.rectifiedAlphaPolygon(
                        segmentation.polygon,
                        sourceQuad: seed.quad,
@@ -356,9 +361,9 @@ enum PerspectiveRectifier {
                        source: "mlSegOuterCard",
                        segmentationPolygon: segmentation.polygon
                    )
-               }()
-            {
-                return segmented
+                }() {
+                    return segmented
+                }
             }
         }
 
@@ -369,6 +374,23 @@ enum PerspectiveRectifier {
         let oriented = UIImage(cgImage: cg, scale: 1, orientation: .up)
         var refinedQuad: CardQuad?
         var refinedRadius = self.canonicalCornerRadiusFraction
+
+        if let detectorSeed = self.detectorEdgeRefinedBoundary(
+            cg: cg,
+            detection: detection,
+            imageSize: imageSize
+        ),
+            let direct = self.mlOutputFromRefinedQuad(
+                cg: cg,
+                quad: detectorSeed.quad,
+                cornerRadius: detectorSeed.radius,
+                intrinsics: intrinsics,
+                source: "mlDetectorEdgeRefinedOuterCard"
+            )
+        {
+            return direct
+        }
+
         for padding in [CGFloat(0.18), CGFloat(0.28), CGFloat(0.40)] {
             let roi = detection.refinementROI(padding: padding)
             let detected = OpenCVCardPipeline.detectCardQuad(oriented, roi: roi)
@@ -514,6 +536,91 @@ enum PerspectiveRectifier {
         let overlap = (intersection.width * intersection.height) / boundaryArea
         let center = CGPoint(x: boundaryBox.midX, y: boundaryBox.midY)
         return overlap >= 0.35 && roi.contains(center)
+    }
+
+    private static func detectorEdgeRefinedBoundary(
+        cg: CGImage,
+        detection: MLCardDetector.Detection,
+        imageSize: CGSize
+    ) -> (quad: CardQuad, radius: CGFloat)? {
+        var best: (quad: CardQuad, radius: CGFloat, confidence: Float)?
+        for seed in self.detectorAspectSeeds(detection: detection, imageSize: imageSize) {
+            guard self.isUsableOriginalBoundary(seed, imageSize: imageSize),
+                  self.isBoundary(seed, consistentWith: detection),
+                  let refined = self.edgeRefinedOriginalBoundary(
+                      cg: cg,
+                      seed: seed,
+                      seedRadius: self.canonicalCornerRadiusFraction
+                  ),
+                  self.isBoundary(refined.quad, consistentWith: detection)
+            else { continue }
+
+            let edge = CardEdgeRefiner.refine(
+                cgImage: cg,
+                seed: refined.quad,
+                seedRadius: refined.radius
+            )
+            let confidence = edge?.confidence ?? 0
+            guard confidence >= 0.10 || refined.quad.meanCornerDistance(to: seed) > 0.004 else { continue }
+            if best == nil || confidence > (best?.confidence ?? 0) {
+                best = (refined.quad, refined.radius, confidence)
+            }
+        }
+        return best.map { ($0.quad, $0.radius) }
+    }
+
+    private static func detectorAspectSeeds(
+        detection: MLCardDetector.Detection,
+        imageSize: CGSize
+    ) -> [CardQuad] {
+        guard imageSize.width > 0, imageSize.height > 0 else { return [] }
+        let box = detection.boundingBox
+        guard box.width > 0, box.height > 0 else { return [] }
+
+        let imageAspect = imageSize.width / imageSize.height
+        let normalizedCardRatio = self.canonicalCardAspect / max(0.001, imageAspect)
+        let center = CGPoint(x: box.midX, y: box.midY)
+
+        func make(width: CGFloat, height: CGFloat) -> CardQuad? {
+            guard width > 0.04, height > 0.04 else { return nil }
+            let maxWidth = min(width, 0.98)
+            let maxHeight = min(height, 0.98)
+            let minX = max(0.002, center.x - maxWidth / 2)
+            let minY = max(0.002, center.y - maxHeight / 2)
+            let maxX = min(0.998, center.x + maxWidth / 2)
+            let maxY = min(0.998, center.y + maxHeight / 2)
+            guard maxX - minX > 0.04, maxY - minY > 0.04 else { return nil }
+            return CardQuad(
+                topLeft: CGPoint(x: minX, y: minY),
+                topRight: CGPoint(x: maxX, y: minY),
+                bottomRight: CGPoint(x: maxX, y: maxY),
+                bottomLeft: CGPoint(x: minX, y: maxY)
+            )
+        }
+
+        var seeds: [CardQuad] = []
+        for heightScale in [CGFloat(0.78), CGFloat(0.86), CGFloat(0.94), CGFloat(1.02)] {
+            var height = box.height * heightScale
+            var width = height * normalizedCardRatio
+            let maxSeedWidth = box.width * 1.12
+            let maxSeedHeight = box.height * 1.08
+            if width > maxSeedWidth {
+                width = maxSeedWidth
+                height = width / normalizedCardRatio
+            }
+            if height > maxSeedHeight {
+                height = maxSeedHeight
+                width = height * normalizedCardRatio
+            }
+            if let seed = make(width: width, height: height) {
+                seeds.append(seed)
+            }
+        }
+
+        if let boxSeed = make(width: box.width, height: box.height) {
+            seeds.append(boxSeed)
+        }
+        return seeds
     }
 
     /// Refines a candidate boundary against the original full-resolution still
@@ -682,7 +789,12 @@ enum PerspectiveRectifier {
     }
 
     static func attemptsCompositeRefinement(for source: String) -> Bool {
+        // A true instance-segmentation result already carries the exact outer
+        // card polygon. Re-detecting on the guttered composite can replace that
+        // polygon with a weaker four-corner fit and leak table pixels into the
+        // final cutout, so keep the trained mask as the matte authority.
         source != "manualOuterCard"
+            && source != "mlSegOuterCard"
     }
 
     /// Runs document/rectangle detection inside an ML ROI, then maps the

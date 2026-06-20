@@ -49,6 +49,25 @@ final class GlareReducerTests: XCTestCase {
         XCTAssertLessThan(mergedGlare.r, 250, "localized glare should be replaced by the darker aligned sample")
     }
 
+    func testSingleFramePreservesSegmentationAlphaPolygonForCutout() throws {
+        try XCTSkipUnless(
+            MLCardSegmenter.shared.isAvailable,
+            "Requires the bundled outer-card segmenter."
+        )
+        let image = try XCTUnwrap(UIImage(named: "golden_user_back"))
+        let result = GlareReducer.compositeRectifiedWithReport(
+            frames: [image],
+            liveQuadHint: nil
+        )
+        let source = try XCTUnwrap(result.rectification.boundaryFit?.candidate?.source)
+        try XCTSkipUnless(source == "mlSegOuterCard", "This fixture did not use the segmenter path.")
+
+        XCTAssertNotNil(
+            result.rectification.alphaPolygon,
+            "The segmenter polygon must survive finalization so the cutout matte does not fall back to weaker corners."
+        )
+    }
+
     private func stripedImage(offset: Int) throws -> UIImage {
         let size = CGSize(width: 320, height: 448)
         let renderer = UIGraphicsImageRenderer(size: size)

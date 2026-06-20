@@ -14,9 +14,8 @@ extension CaptureResult {
         }
         let back = UIImage(named: "card_lebron_exquisite_2003_back")
 
-        // Three identical frames: the glare composite path runs for real
-        // (min of identical frames = identity), exercising the same code
-        // a device burst hits.
+        // Three identical frames keep the multi-frame processing path covered
+        // without changing the image (min of identical frames = identity).
         return CaptureResult(
             frontFrames: [front, front, front],
             frontQuadHint: nil,

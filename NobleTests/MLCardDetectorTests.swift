@@ -176,6 +176,45 @@ final class MLCardDetectorTests: XCTestCase {
         XCTAssertEqual(segmentation.boundary.topRight.x, 49.0 / 64.0, accuracy: 0.04)
     }
 
+    func testRawYoloSegAcceptsModerateConfidenceOuterMaskWhenGeometryIsClean() throws {
+        let detections = try MLMultiArray(shape: [1, 9, 2], dataType: .float32)
+        let prototypes = try MLMultiArray(shape: [1, 4, 64, 64], dataType: .float32)
+
+        for y in 0 ..< 64 {
+            for x in 0 ..< 64 {
+                let inside = (13 ..< 51).contains(x) && (7 ..< 57).contains(y)
+                self.set(prototypes, [0, 0, y, x], inside ? 1 : -1)
+                self.set(prototypes, [0, 1, y, x], 0)
+                self.set(prototypes, [0, 2, y, x], 0)
+                self.set(prototypes, [0, 3, y, x], 0)
+            }
+        }
+
+        self.set(detections, [0, 0, 0], 0.5)
+        self.set(detections, [0, 1, 0], 0.5)
+        self.set(detections, [0, 2, 0], 0.62)
+        self.set(detections, [0, 3, 0], 0.82)
+        self.set(detections, [0, 4, 0], 0.31)
+        self.set(detections, [0, 5, 0], 10)
+        self.set(detections, [0, 6, 0], 0)
+        self.set(detections, [0, 7, 0], 0)
+        self.set(detections, [0, 8, 0], 0)
+
+        self.set(detections, [0, 4, 1], 0.1)
+
+        let segmentation = try XCTUnwrap(
+            MLCardSegmenter.yoloSegmentationForTesting(
+                arrays: [detections, prototypes],
+                imageSize: CGSize(width: 1024, height: 1024)
+            )
+        )
+
+        XCTAssertEqual(segmentation.source, "mlSegOuterCard")
+        XCTAssertGreaterThan(segmentation.polygon.count, 20)
+        XCTAssertEqual(segmentation.boundary.topLeft.x, 13.0 / 64.0, accuracy: 0.04)
+        XCTAssertEqual(segmentation.boundary.bottomRight.y, 56.0 / 64.0, accuracy: 0.04)
+    }
+
     func testRawYoloSegChoosesCompleteOuterMaskOverHigherConfidenceInnerMask() throws {
         let detections = try MLMultiArray(shape: [1, 9, 2], dataType: .float32)
         let prototypes = try MLMultiArray(shape: [1, 4, 64, 64], dataType: .float32)

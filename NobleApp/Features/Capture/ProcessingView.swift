@@ -253,7 +253,7 @@ private struct ScanProcessingJob {
     var phase: ScanProcessingPhase = .processing
     var progress: Double = 0
     var stepLabel = "PREPARING"
-    var stepDetail = "Reading the captured frames."
+    var stepDetail = "Reading the capture."
     var completedSteps: [String] = []
     var qualityFailure: ProcessingQualityFailure?
     var pendingProcessedAsset: ProcessedCardAsset?
@@ -381,7 +381,7 @@ final class ScanProcessingCenter: ObservableObject {
         self.applyProgress(.init(
             0.02,
             "PREPARING SCAN",
-            detail: "\(capture.frontFrames.count) front frames captured."
+            detail: self.captureFrameSummary(capture)
         ))
 
         let processed = await CardProcessingPipeline.processCloudPreferred(capture) { [weak self] update in
@@ -414,6 +414,19 @@ final class ScanProcessingCenter: ObservableObject {
             self.job?.pendingCapture = capture
             self.job?.qualityFailure = review
         }
+    }
+
+    private func captureFrameSummary(_ capture: CaptureResult) -> String {
+        let front = Self.frameSummary(count: capture.frontFrames.count, side: "front")
+        guard let backFrames = capture.backFrames else {
+            return "\(front) captured."
+        }
+        let back = Self.frameSummary(count: backFrames.count, side: "back")
+        return "\(front) and \(back) captured."
+    }
+
+    private static func frameSummary(count: Int, side: String) -> String {
+        count == 1 ? "1 \(side) image" : "\(count) \(side) frames"
     }
 
     private func persistAndComplete(
@@ -741,7 +754,7 @@ struct ProcessingView: View {
     private func progressContent(job: ScanProcessingJob?) -> some View {
         let progress = job?.progress ?? 0
         let label = job?.stepLabel ?? "PREPARING"
-        let detail = job?.stepDetail ?? "Reading the captured frames."
+        let detail = job?.stepDetail ?? "Reading the capture."
         let steps = job?.completedSteps ?? []
         let phase = job?.phase ?? .processing
 

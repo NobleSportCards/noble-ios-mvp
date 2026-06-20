@@ -3,8 +3,9 @@ import Observation
 import UIKit
 
 /// What CameraView hands to ProcessingView when the user finishes:
-/// anti-glare burst frames per side; rectification, glare compositing and all
-/// precision work happen later in processing (GlareReducer / PerspectiveRectifier).
+/// captured image frames per side; rectification, optional glare compositing
+/// and all precision work happen later in processing (GlareReducer /
+/// PerspectiveRectifier).
 ///
 /// `Identifiable` so it drives `.fullScreenCover(item:)` — the presented
 /// view's identity is tied to this stable `id`, which is what stops the
@@ -132,7 +133,7 @@ enum CaptureSide: String {
 final class CaptureFlowViewModel {
     enum Phase: Equatable {
         case aiming // framing a side, waiting for the shutter
-        case capturing // burst in flight
+        case capturing // still capture in flight
         case flipPrompt // front done — offer to scan the back
     }
 
@@ -203,8 +204,8 @@ final class CaptureFlowViewModel {
 
         do {
             let analysis = self.liveAnalysis
-            let burstCount = max(3, min(5, analysis?.report.recommendedBurstCount ?? 3))
-            let frames = try await controller.captureBurst(count: burstCount)
+            let frame = try await controller.capturePhoto(prioritization: .quality)
+            let frames = [frame]
             let sideOutput = CaptureSideOutput(
                 side: self.side,
                 frames: frames,

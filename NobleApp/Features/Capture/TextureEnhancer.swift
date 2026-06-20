@@ -17,8 +17,9 @@ import UIKit
 ///   • white balance uses a NEAR-NEUTRAL (white-patch) reference — the bright,
 ///     low-chroma pixels (whites/grays on the card), NOT a global average — so
 ///     a strongly-coloured back is preserved, not "corrected" to gray;
-///   • the lighting flat-field is gone (glare is handled by the burst
-///     min-composite; flattening killed the real brightness/relief);
+///   • the lighting flat-field is gone (glare is handled earlier when a
+///     multi-frame input is explicitly provided; flattening killed the real
+///     brightness/relief);
 ///   • highlight rolloff is gentle (closer to 1.0 = barely pulls highlights);
 ///   • a bounded brightness-preservation step matches the output's mean luma
 ///     back to the input's, so the texture can't come out dim;

@@ -247,8 +247,9 @@ struct LiveCaptureAnalysis: Equatable {
     }
 }
 
-/// A complete side capture. The burst is retained because anti-glare and
-/// denoising are processing concerns, not camera concerns.
+/// A complete side capture. `frames` stays as an array so processing can handle
+/// legacy/mocked multi-frame inputs, while the default camera shutter stores a
+/// single high-quality still per side.
 struct CaptureSideOutput {
     let side: CaptureSide
     let frames: [UIImage]

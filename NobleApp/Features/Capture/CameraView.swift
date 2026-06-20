@@ -9,6 +9,7 @@ struct CameraView: View {
 
     @State private var controller = CameraController()
     @State private var flow = CaptureFlowViewModel()
+    @State private var shutterFlashOpacity: Double = 0
 
     var body: some View {
         ZStack {
@@ -16,6 +17,10 @@ struct CameraView: View {
                 CameraPreview(session: self.controller.session)
                     .ignoresSafeArea()
                 self.framingGuide
+                Color.white
+                    .opacity(self.shutterFlashOpacity)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
             } else {
                 Color.nobleBlack.ignoresSafeArea()
                 self.permissionPrompt
@@ -37,6 +42,10 @@ struct CameraView: View {
             }
         }
         .animation(.smooth(duration: 0.25), value: self.flow.phase)
+        .onChange(of: self.flow.phase) { _, phase in
+            guard phase == .capturing else { return }
+            self.playShutterFlash()
+        }
         .task {
             self.flow.attach(to: self.controller, liveAnalysisEnabled: false)
             await self.controller.requestPermissionAndStart()
@@ -160,7 +169,6 @@ struct CameraView: View {
 
     private var shutterButton: some View {
         Button {
-            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
             self.flow.captureManually()
         } label: {
             ZStack {
@@ -179,6 +187,16 @@ struct CameraView: View {
         .buttonStyle(.plain)
         .disabled(self.flow.phase == .capturing)
         .opacity(self.flow.phase == .capturing ? 0.82 : 1)
+    }
+
+    private func playShutterFlash() {
+        self.shutterFlashOpacity = 0.18
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(35))
+            withAnimation(.easeOut(duration: 0.18)) {
+                self.shutterFlashOpacity = 0
+            }
+        }
     }
 
     // MARK: — Flip prompt

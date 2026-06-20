@@ -220,8 +220,8 @@ enum CardProcessingPipeline {
 
         await stage(
             0,
-            "ALIGNING \(sideName) FRAMES",
-            detail: "\(side.frames.count) burst frames captured."
+            side.frames.count == 1 ? "ALIGNING \(sideName) IMAGE" : "ALIGNING \(sideName) FRAMES",
+            detail: self.frameDetail(count: side.frames.count, sideName: sideName)
         )
         let reduction = GlareReducer.compositeRectifiedWithReport(
             frames: side.frames,
@@ -234,7 +234,10 @@ enum CardProcessingPipeline {
         await stage(
             0.46,
             "REBUILDING \(sideName) GEOMETRY",
-            detail: "Selected frame \(reduction.selectedFrameIndex + 1) of \(max(1, side.frames.count))."
+            detail: self.selectedFrameDetail(
+                selectedIndex: reduction.selectedFrameIndex,
+                count: side.frames.count
+            )
         )
         let texture = TextureEnhancer.viewerFaithful(rectification.image) ?? rectification.image
 
@@ -275,9 +278,27 @@ enum CardProcessingPipeline {
         return SideResult(original: original, texture: texture, cutout: cutout, report: report)
     }
 
+    private static func frameDetail(count: Int, sideName: String) -> String {
+        let side = sideName.lowercased()
+        return count == 1
+            ? "Preparing the captured \(side) image."
+            : "Preparing \(count) captured \(side) frames."
+    }
+
+    private static func selectedFrameDetail(selectedIndex: Int, count: Int) -> String {
+        count == 1
+            ? "Using the captured image."
+            : "Selected frame \(selectedIndex + 1) of \(max(1, count))."
+    }
+
     private static func captureDetail(_ capture: CaptureResult) -> String {
-        let back = capture.back.map { " · Back \($0.frames.count)" } ?? ""
-        return "Front \(capture.front.frames.count)\(back) frames."
+        let front = self.frameLabel(count: capture.front.frames.count, side: "Front")
+        let back = capture.back.map { " · \(self.frameLabel(count: $0.frames.count, side: "Back"))" } ?? ""
+        return "\(front)\(back)."
+    }
+
+    private static func frameLabel(count: Int, side: String) -> String {
+        count == 1 ? "\(side) 1 image" : "\(side) \(count) frames"
     }
 
     private static func assetDetail(_ asset: ProcessedCardAsset) -> String {
@@ -303,7 +324,8 @@ enum CardProcessingPipeline {
         holderType: HolderType,
         rectification: RectificationOutput
     ) -> CardMatteService.Cutout? {
-        if rectification.boundaryFit?.candidate?.source == "opencvOuterCard",
+        let boundarySource = rectification.boundaryFit?.candidate?.source ?? "unknownBoundary"
+        if boundarySource == "opencvOuterCard",
            let trusted = CardMatteService.makeTrustedRectifiedCutout(
                from: texture,
                cornerRadiusFraction: rectification.cornerRadiusFraction
@@ -312,14 +334,52 @@ enum CardProcessingPipeline {
             return trusted
         }
 
-        return CardMatteService.makeCutout(
+        guard let cutout = CardMatteService.makeCutout(
             from: texture,
             holderType: holderType,
             cornerRadiusFraction: rectification.cornerRadiusFraction,
             preciseCorners: rectification.preciseCorners,
             segmentationPolygon: rectification.alphaPolygon,
             boundaryRefinement: .interactive
-        )
+        ) else { return nil }
+
+        return self.shouldKeepCutout(
+            cutout,
+            boundarySource: boundarySource,
+            rectifiedSize: texture.size,
+            preciseCorners: rectification.preciseCorners
+        ) ? cutout : nil
+    }
+
+    static func shouldKeepCutout(
+        _ cutout: CardMatteService.Cutout,
+        boundarySource: String,
+        rectifiedSize: CGSize? = nil,
+        preciseCorners: CardQuad? = nil
+    ) -> Bool {
+        guard self.boundaryRequiresReview(boundarySource) else { return true }
+
+        let metrics = cutout.metrics
+        let sizeSliver: CGFloat
+        if let rectifiedSize {
+            let expected = self.expectedCardSize(
+                rectifiedSize: rectifiedSize,
+                preciseCorners: preciseCorners
+            )
+            sizeSliver = max(
+                0,
+                cutout.image.size.width - expected.width - 12,
+                cutout.image.size.height - expected.height - 12
+            )
+        } else {
+            sizeSliver = 0
+        }
+        let sizeSliverScore = min(1, Double(sizeSliver / 32))
+        return metrics.backgroundSliverScore <= ProcessingQualityReport.retakeBackgroundSliverScore
+            && metrics.rgbContaminationScore <= ProcessingQualityReport.retakeRGBContaminationScore
+            && metrics.transparentBorderErrorPx <= ProcessingQualityReport.retakeTransparentBorderErrorPx
+            && metrics.opaqueBackgroundPixelCount <= ProcessingQualityReport.retakeOpaqueBackgroundPixelCount
+            && sizeSliverScore <= ProcessingQualityReport.retakeBackgroundSliverScore
     }
 
     private static func makeProcessingReport(
@@ -452,19 +512,10 @@ enum CardProcessingPipeline {
 
         let rectSize = rectified.size
         let cutSize = cutout.image.size
-        let expectedCardSize: CGSize
-        if let box = preciseCorners?.boundingBox, box.width > 0, box.height > 0 {
-            expectedCardSize = CGSize(
-                width: rectSize.width * box.width,
-                height: rectSize.height * box.height
-            )
-        } else {
-            let height = rectSize.height / (1 + 2 * PerspectiveRectifier.gutterMargin)
-            expectedCardSize = CGSize(
-                width: height * PerspectiveRectifier.canonicalCardAspect,
-                height: height
-            )
-        }
+        let expectedCardSize = self.expectedCardSize(
+            rectifiedSize: rectSize,
+            preciseCorners: preciseCorners
+        )
         let minimumCardHeight = expectedCardSize.height * 0.92
         let minimumCardWidth = expectedCardSize.width * 0.92
 
@@ -490,6 +541,24 @@ enum CardProcessingPipeline {
             cutout.metrics.rgbContaminationScore,
             alphaAspect,
             0
+        )
+    }
+
+    private static func expectedCardSize(
+        rectifiedSize: CGSize,
+        preciseCorners: CardQuad?
+    ) -> CGSize {
+        if let box = preciseCorners?.boundingBox, box.width > 0, box.height > 0 {
+            return CGSize(
+                width: rectifiedSize.width * box.width,
+                height: rectifiedSize.height * box.height
+            )
+        }
+
+        let height = rectifiedSize.height / (1 + 2 * PerspectiveRectifier.gutterMargin)
+        return CGSize(
+            width: height * PerspectiveRectifier.canonicalCardAspect,
+            height: height
         )
     }
 }

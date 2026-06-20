@@ -3,8 +3,8 @@ import Foundation
 import Observation
 import UIKit
 
-/// Camera for the free-photo flow: live preview + a high-quality still burst.
-/// No live frame analysis (precision happens in post-processing).
+/// Camera for the free-photo flow: live preview + a high-quality still.
+/// Live frame analysis is optional; precision happens in post-processing.
 ///
 /// `@MainActor`: the `@Observable` state (`permissionStatus`, `isConfigured`,
 /// `videoFieldOfView`) is read on the main actor by SwiftUI and the capture
@@ -39,11 +39,8 @@ final class CameraController: NSObject {
     /// when unavailable (e.g. Simulator) ⇒ the rectifier keeps its canonical snap.
     @ObservationIgnored private(set) var videoFieldOfView: Float?
 
-    /// Spacing between burst frames. Wider (vs. the old 120 ms) so the natural
-    /// hand micro-movement over the ~0.5s burst shifts the viewing angle enough
-    /// to MOVE a holographic glare band between frames — the GlareReducer
-    /// min-composite then removes it (it can only remove specular that moves).
-    /// AF/AE/AWB stay locked, so the frames are still radiometrically mergeable.
+    /// Spacing for the optional explicit anti-glare burst path. The default
+    /// product shutter captures a single full-resolution still.
     @ObservationIgnored private let burstIntervalMillis = 240
     @ObservationIgnored private let captureZoomFactor: CGFloat = 1.25
 
@@ -192,11 +189,8 @@ final class CameraController: NSObject {
         }
     }
 
-    /// Anti-glare + mergeable burst: `count` full-quality stills ~120ms apart.
-    /// Focus/exposure/white-balance are LOCKED across the burst so the frames
-    /// are radiometrically + geometrically consistent — the post-processing
-    /// merges them for denoise/detail and min-composites for glare. Continuous
-    /// AF/AE/AWB is restored afterwards for the live preview.
+    /// Optional anti-glare burst path for future explicit capture modes.
+    /// The default user shutter captures a single still through `capturePhoto`.
     func captureBurst(count: Int) async throws -> [UIImage] {
         self.lockForBurst()
         defer { self.unlockAfterBurst() }

@@ -1,4 +1,5 @@
 @testable import Noble
+import UIKit
 import XCTest
 
 final class QualityGateTests: XCTestCase {
@@ -201,12 +202,92 @@ final class QualityGateTests: XCTestCase {
         XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("refinedCompositeOuterCard"))
         XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("opencvOuterCard"))
         XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("fallbackOuterCard"))
+        XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("mlDetectorEdgeRefinedOuterCard"))
         XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("mlROIRefinedOuterCard"))
         XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("mlBoxSeedRefinedOuterCard"))
         XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("mlBoxSeedOnly"))
         XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("opencvOuterCardConservative"))
         XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("visionOuterCardConservative"))
         XCTAssertTrue(CardProcessingPipeline.boundaryRequiresReview("visionForegroundOuterCard"))
+    }
+
+    func testUnsafeNonAuthoritativeCutoutIsNotKeptFor3DPreview() {
+        let unsafeMetrics = CardMatteService.CutoutMetrics(
+            alphaBounds: CGRect(x: 0, y: 0, width: 100, height: 140),
+            alphaBBoxAspect: 63.0 / 88.0,
+            opaqueBackgroundPixelCount: 0,
+            backgroundSliverScore: ProcessingQualityReport.retakeBackgroundSliverScore + 0.01,
+            rgbContaminationScore: 0,
+            edgeCompletenessScore: 1,
+            transparentBorderErrorPx: 0
+        )
+        let cutout = CardMatteService.Cutout(
+            image: UIImage(),
+            cornerRadiusFraction: 0.04,
+            metrics: unsafeMetrics
+        )
+
+        XCTAssertFalse(
+            CardProcessingPipeline.shouldKeepCutout(cutout, boundarySource: "mlROIRefinedOuterCard"),
+            "A non-authoritative ROI/fallback cutout that already looks like table sliver must not feed the 3D preview."
+        )
+        XCTAssertTrue(
+            CardProcessingPipeline.shouldKeepCutout(cutout, boundarySource: "mlSegOuterCard"),
+            "True segmentation remains the matte authority; quality gates still decide retake/review from its report."
+        )
+
+        let oversizedCutout = CardMatteService.Cutout(
+            image: UIImage.makeSolidForQualityGateTests(size: CGSize(width: 1503, height: 2100)),
+            cornerRadiusFraction: 0.04,
+            metrics: CardMatteService.CutoutMetrics(
+                alphaBounds: CGRect(x: 0, y: 0, width: 1503, height: 2100),
+                alphaBBoxAspect: 63.0 / 88.0,
+                opaqueBackgroundPixelCount: 0,
+                backgroundSliverScore: 0,
+                rgbContaminationScore: 0,
+                edgeCompletenessScore: 1,
+                transparentBorderErrorPx: 0
+            )
+        )
+
+        XCTAssertFalse(
+            CardProcessingPipeline.shouldKeepCutout(
+                oversizedCutout,
+                boundarySource: "mlROIRefinedOuterCard",
+                rectifiedSize: CGSize(width: 1503, height: 2100)
+            ),
+            "A non-authoritative cutout that fills the whole rectified frame is likely table/background, not a safe card matte."
+        )
+
+        let slightlyOversizedCutout = CardMatteService.Cutout(
+            image: UIImage.makeSolidForQualityGateTests(size: CGSize(width: 918, height: 1260)),
+            cornerRadiusFraction: 0.04,
+            metrics: CardMatteService.CutoutMetrics(
+                alphaBounds: CGRect(x: 0, y: 0, width: 918, height: 1260),
+                alphaBBoxAspect: 63.0 / 88.0,
+                opaqueBackgroundPixelCount: 0,
+                backgroundSliverScore: 0,
+                rgbContaminationScore: 0,
+                edgeCompletenessScore: 1,
+                transparentBorderErrorPx: 0
+            )
+        )
+        let expectedCardBox = CardQuad(
+            topLeft: CGPoint(x: 0.05, y: 0.05),
+            topRight: CGPoint(x: 0.95, y: 0.05),
+            bottomRight: CGPoint(x: 0.95, y: 0.95),
+            bottomLeft: CGPoint(x: 0.05, y: 0.95)
+        )
+
+        XCTAssertFalse(
+            CardProcessingPipeline.shouldKeepCutout(
+                slightlyOversizedCutout,
+                boundarySource: "mlROIRefinedOuterCard",
+                rectifiedSize: CGSize(width: 1000, height: 1400),
+                preciseCorners: expectedCardBox
+            ),
+            "Fallback/ROI cutouts must not be kept when the matte is slightly larger than the expected card body."
+        )
     }
 
     func testSegmenterRejectsSelfIntersectingPolygonCandidate() {
@@ -419,5 +500,16 @@ final class QualityGateTests: XCTestCase {
             tracker.update(with: nil)
         }
         XCTAssertNil(tracker.displayQuad)
+    }
+}
+
+private extension UIImage {
+    static func makeSolidForQualityGateTests(size: CGSize) -> UIImage {
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
     }
 }
