@@ -65,6 +65,7 @@ search-indexes/
 
 # Plan/Memory scratch files (these are personal local notes)
 /.claude/
+/.codex/config.toml
 
 # Fonts (Anton, Inter, Caveat, JetBrains Mono — all OFL-licensed, safe to commit)
 # Re-enable below to exclude if you want to fetch via Resources/Fonts/README.md
